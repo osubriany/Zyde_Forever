@@ -111,6 +111,32 @@ local function character()
 	return name, realm, class
 end
 
+-- Alts are stored as Name-Realm. A realm can contain a hyphen (Azjol-Nerub),
+-- so the split is on the first hyphen only. A character name has none.
+local function charKey(name, realm)
+	if type(name) ~= "string" or name == "" then return end
+	if type(realm) == "string" and realm ~= "" then return name .. "-" .. realm end
+	return name
+end
+local function keyName(key)
+	if type(key) ~= "string" or key == "" then return end
+	local name, realm = key:match("^([^%-]+)%-(.+)$")
+	if name and name ~= "" and realm and realm ~= "" then return name, realm end
+	return key
+end
+-- How many Name-Realm entries this character name already has. A leftover
+-- name-only entry is shown only when that count is one or none. Two realms
+-- stay two entries; the old key is not copied into either of them.
+local function realmCount(all, name)
+	local n = 0
+	if type(all) ~= "table" or type(name) ~= "string" then return 0 end
+	for key in pairs(all) do
+		local nm, realm = keyName(key)
+		if nm == name and realm then n = n + 1 end
+	end
+	return n
+end
+
 local function accounts()
 	ZydeForeverDB = ZydeForeverDB or {}
 	if type(ZydeForeverDB.itemCounts) ~= "table" then ZydeForeverDB.itemCounts = {} end
@@ -174,13 +200,14 @@ end
 
 local function scanCarried()
 	local name, realm, class = character()
-	if not name then return end
+	local key = charKey(name, realm)
+	if not key then return end
 	liveDirty = true
 	local bp, bags, worn = ensureLive()
-	local row = accounts()[name]
+	local row = accounts()[key]
 	if type(row) ~= "table" then
 		row = {}
-		accounts()[name] = row
+		accounts()[key] = row
 	end
 	row.name = name
 	if realm ~= "" then row.realm = realm end
@@ -198,15 +225,16 @@ end
 local function scanBank()
 	if not bankOpen() then return end
 	local name, realm, class = character()
-	if not name then return end
+	local key = charKey(name, realm)
+	if not key then return end
 	local bags = bankBags()
 	if #bags == 0 then return end
 	local bank = {}
 	for _, bag in ipairs(bags) do addBag(bag, bank) end
-	local row = accounts()[name]
+	local row = accounts()[key]
 	if type(row) ~= "table" then
 		row = { name = name }
-		accounts()[name] = row
+		accounts()[key] = row
 	end
 	-- Slots still there but the items already gone: the bank is closing.
 	if not next(bank) and type(row.bank) == "table" and next(row.bank) then return end
@@ -291,6 +319,9 @@ local function bankFor(name, row)
 		return bank, true
 	end
 	if type(row) == "table" and row.bankSeen and type(row.bank) == "table" then return row.bank, true end
+	-- bankSeen is still stored by name only. Once two realms have that name,
+	-- that one snapshot must not fill both characters.
+	if realmCount(accounts(), name) > 1 then return nil, false end
 	local mem = bankMemory(name)
 	if mem then return mem, true end
 	return nil, false
@@ -300,6 +331,8 @@ local function altLine(row, id)
 	if type(row) ~= "table" then return end
 	local who = row.name
 	if secret(who) or type(who) ~= "string" or who == "" then return end
+	local label = who
+	if type(row.realm) == "string" and row.realm ~= "" then label = who .. "-" .. row.realm end
 	local bp = have(row.backpack, id)
 	local bags = have(row.bags, id)
 	local wornN = have(row.worn, id)
@@ -307,10 +340,10 @@ local function altLine(row, id)
 	local bankN = known and have(bank, id) or 0
 	local carried = bp + bags
 	if carried + wornN + bankN <= 0 then return end
-	local text = who .. ": bags " .. carried
+	local text = label .. ": bags " .. carried
 	if wornN > 0 then text = text .. ", worn " .. wornN end
 	if known and bankN > 0 then text = text .. ", bank " .. bankN end
-	return { name = who, text = text, total = bp + bags + wornN + bankN }
+	return { name = label, text = text, total = bp + bags + wornN + bankN }
 end
 
 local function addCounts(tip, data)
@@ -320,50 +353,61 @@ local function addCounts(tip, data)
 	local id = itemID(tip, data)
 	if not id or already(tip) then return end
 	tip.zydeCounting = true
-	local me = character()
-	local bp, bags, worn = ensureLive()
-	local text = "Bags " .. (have(bp, id) + have(bags, id))
-	local wornN = have(worn, id)
-	if wornN > 0 then text = text .. "    Worn " .. wornN end
-	local row = me and ZydeForeverDB and ZydeForeverDB.itemCounts and ZydeForeverDB.itemCounts[me]
-	local bank, known = bankFor(me, row)
-	if known then text = text .. "    Bank " .. have(bank, id) end
-	tip:AddLine(text, 1, 0.82, 0.2, true)
-	local lines, seen = {}, {}
-	local all = ZydeForeverDB and ZydeForeverDB.itemCounts
-	if type(all) == "table" then
-		for key, rec in pairs(all) do
-			if key ~= me and type(rec) == "table" then
-				seen[key] = true
-				local line = altLine(rec, id)
-				if line then lines[#lines + 1] = line end
-			end
+	pcall(function()
+		local name, realm = character()
+		local me = charKey(name, realm)
+		local bp, bags, worn = ensureLive()
+		local text = "Bags " .. (have(bp, id) + have(bags, id))
+		local wornN = have(worn, id)
+		if wornN > 0 then text = text .. "    Worn " .. wornN end
+		local all = ZydeForeverDB and ZydeForeverDB.itemCounts
+		local row = me and type(all) == "table" and all[me] or nil
+		if type(row) ~= "table" and name and type(all) == "table" and realmCount(all, name) <= 1 then
+			row = all[name]
 		end
-	end
-	local banks = ZydeForeverDB and ZydeForeverDB.bankSeen
-	if type(banks) == "table" then
-		for key, rec in pairs(banks) do
-			if key ~= me and not seen[key] and type(rec) == "table" then
-				local n = have(bankMemory(key), id)
-				if n > 0 then
-					lines[#lines + 1] = { name = key, text = key .. ": bank " .. n, total = n }
+		local bank, known = bankFor(name, row)
+		if known then text = text .. "    Bank " .. have(bank, id) end
+		tip:AddLine(text, 1, 0.82, 0.2, true)
+		local lines, seen = {}, {}
+		if type(all) == "table" then
+			for key, rec in pairs(all) do
+				if key ~= me and type(rec) == "table" then
+					local nm, realmPart = keyName(key)
+					-- An old name-only row stays visible when that name is on
+					-- one realm. Two Name-Realm rows are left as two rows.
+					if realmPart or realmCount(all, nm) <= 1 then
+						seen[key] = true
+						local line = altLine(rec, id)
+						if line then lines[#lines + 1] = line end
+					end
 				end
 			end
 		end
-	end
-	table.sort(lines, function(a, b)
-		if a.total ~= b.total then return a.total > b.total end
-		return a.name < b.name
+		local banks = ZydeForeverDB and ZydeForeverDB.bankSeen
+		if type(banks) == "table" then
+			for key, rec in pairs(banks) do
+				if key ~= me and key ~= name and not seen[key] and type(rec) == "table" and realmCount(all, key) <= 1 then
+					local n = have(bankMemory(key), id)
+					if n > 0 then
+						lines[#lines + 1] = { name = key, text = key .. ": bank " .. n, total = n }
+					end
+				end
+			end
+		end
+		table.sort(lines, function(a, b)
+			if a.total ~= b.total then return a.total > b.total end
+			return a.name < b.name
+		end)
+		local shown = #lines
+		if shown > 12 then shown = 12 end
+		for i = 1, shown do
+			tip:AddLine(lines[i].text, 0.75, 0.85, 1, true)
+		end
+		if #lines > shown then
+			tip:AddLine("+" .. (#lines - shown) .. " more characters", 0.55, 0.55, 0.55)
+		end
+		tip:Show()
 	end)
-	local shown = #lines
-	if shown > 12 then shown = 12 end
-	for i = 1, shown do
-		tip:AddLine(lines[i].text, 0.75, 0.85, 1, true)
-	end
-	if #lines > shown then
-		tip:AddLine("+" .. (#lines - shown) .. " more characters", 0.55, 0.55, 0.55)
-	end
-	tip:Show()
 	tip.zydeCounting = false
 end
 

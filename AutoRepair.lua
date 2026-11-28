@@ -1,6 +1,7 @@
 -- Auto repair. Opening a vendor that repairs fixes your gear when Auto repair
--- is on. Guild funds first pays the guild bank. Otherwise Repair all uses
--- your own gold. If the guild can't pay, your gold is left alone.
+-- is on. Guild funds first pays the guild bank when that repair is available.
+-- If it is not, Repair all uses your own gold. If the guild repair runs but
+-- the guild can't cover the bill, your gold is left alone.
 
 local _, ns = ...
 
@@ -35,6 +36,28 @@ local function say(text)
 	print(P .. text)
 end
 
+-- Guild repair is available only when CanGuildBankRepair returns a real
+-- true. A missing function, an error, a secret value, or false means the
+-- guild bank cannot pay, so the repair uses the player's gold instead.
+local function guildRepairAvailable()
+	if type(CanGuildBankRepair) ~= "function" then return false end
+	local ok, can = pcall(CanGuildBankRepair)
+	if not ok or secret(can) or not can then return false end
+	return true
+end
+
+local function payWithGold(cost)
+	local mine = GetMoney and plain(GetMoney())
+	if mine and mine < cost then
+		say("repair costs " .. money(cost) .. " and you don't have it")
+		return
+	end
+	if not pcall(RepairAllItems) then return end
+	-- RepairAllItems already ran. GetRepairAllCost can still show that bill,
+	-- or a new one from something just looted. That is not a failed repair.
+	say("repaired for " .. money(cost))
+end
+
 local function repair()
 	if tried then return end
 	if not (ns.F and ns.F("autoRepair")) then return end
@@ -44,33 +67,18 @@ local function repair()
 	local cost = plain(GetRepairAllCost())
 	if not cost or cost <= 0 then return end
 	tried = true
-	if ns.F("guildRepair") then
-		local okCan, can = pcall(CanGuildBankRepair)
-		if not okCan or secret(can) or not can then
-			say("guild repair isn't available, so nothing was repaired")
+	if ns.F("guildRepair") and guildRepairAvailable() then
+		if pcall(RepairAllItems, true) then
+			local left = plain(GetRepairAllCost())
+			if left and left > 0 then
+				say("guild funds didn't cover the repair (" .. money(cost) .. ")")
+			else
+				say("repaired for " .. money(cost) .. " from guild funds")
+			end
 			return
 		end
-		if not pcall(RepairAllItems, true) then return end
-		local left = plain(GetRepairAllCost())
-		if left and left > 0 then
-			say("guild funds didn't cover the repair (" .. money(cost) .. ")")
-		else
-			say("repaired for " .. money(cost) .. " from guild funds")
-		end
-		return
 	end
-	local mine = GetMoney and plain(GetMoney())
-	if mine and mine < cost then
-		say("repair costs " .. money(cost) .. " and you don't have it")
-		return
-	end
-	if not pcall(RepairAllItems) then return end
-	local left = plain(GetRepairAllCost())
-	if left and left > 0 then
-		say("repair didn't finish (" .. money(left) .. " still due)")
-	else
-		say("repaired for " .. money(cost))
-	end
+	payWithGold(cost)
 end
 
 local ev = CreateFrame("Frame")

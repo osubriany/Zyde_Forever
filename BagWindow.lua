@@ -819,10 +819,10 @@ function View:Holder(bag)
 end
 
 local buttonCount = 0
--- The secure use buttons live on this layer, not on the bag window, so the
--- window itself does not become protected. They stay up during a fight: that
--- is what lets a right-click use a health pot. Mouse stays off on the layer
--- itself; only the slot-sized buttons take clicks.
+-- Secure /use buttons live on this layer, not on the bag window. A secure
+-- child of the bag window protects that window, and the addon can no longer
+-- show it. Alt-click and bank/mail/auction covers live here too. Mouse stays
+-- off on the layer itself; only the slot-sized buttons take clicks.
 local layer
 local function useLayer()
 	if layer then return layer end
@@ -835,8 +835,9 @@ local function useLayer()
 	layer:EnableMouse(false)
 	if layer.SetMouseClickEnabled then layer:SetMouseClickEnabled(false) end
 	if layer.SetMouseMotionEnabled then layer:SetMouseMotionEnabled(false) end
-	-- A visibility driver used to hide this layer for the whole fight. That
-	-- took the pot buttons with it. Do not put that driver back.
+	-- A [combat] hide driver used to hide the use buttons for the whole fight.
+	-- Do not put that driver back. While the bags stay open, the buttons stay
+	-- on their slots.
 	if UnregisterStateDriver then UnregisterStateDriver(layer, "visibility") end
 	return layer
 end
@@ -984,7 +985,10 @@ function View:Button(i)
 	-- Right-click use cannot run from this addon button: the game blocks it as
 	-- tainted. A secure button sits on the slot and uses the item itself.
 	-- Left clicks pass through to this button, which still picks up and drops.
+	-- Parent is the use layer, not the bag window. A secure child of the bag
+	-- window protects that window, and then the addon cannot show it.
 	local use = CreateFrame("Button", nil, useLayer(), "SecureActionButtonTemplate, SecureHandlerBaseTemplate")
+	use:Hide()
 	use:SetSize(S, S)
 	-- The bag window is HIGH and toplevel, and its item buttons sit above that.
 	-- A HIGH button under them never sees the click. DIALOG is above the window.
@@ -1001,6 +1005,16 @@ function View:Button(i)
 	if use.SetPassThroughButtons then use:SetPassThroughButtons("LeftButton", "MiddleButton") end
 	use:SetScript("OnEnter", function(self)
 		local owner = self.owner
+		if self.entering then return end
+		self.entering = true
+		-- The slot never sees the mouse while this button covers it. Forward
+		-- enter so its highlight still shows, then keep this tooltip.
+		if owner then
+			if owner.LockHighlight then owner:LockHighlight() end
+			local enter = owner.GetScript and owner:GetScript("OnEnter")
+			if enter then pcall(enter, owner) end
+		end
+		self.entering = nil
 		if not owner or owner.empty then return end
 		local parent = owner:GetParent()
 		local bag = owner.bagID
@@ -1022,7 +1036,17 @@ function View:Button(i)
 		end
 		GameTooltip:Show()
 	end)
-	use:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	use:SetScript("OnLeave", function(self)
+		local owner = self.owner
+		if owner and not self.entering then
+			self.entering = true
+			local leave = owner.GetScript and owner:GetScript("OnLeave")
+			if leave then pcall(leave, owner) end
+			if owner.UnlockHighlight then owner:UnlockHighlight() end
+			self.entering = nil
+		end
+		GameTooltip:Hide()
+	end)
 	use:Hide()
 	-- One right-click, on the release, when this button hands the click to the game's bag slot.
 	-- That slot sells at a vendor, and for a bandage it lets you pick who to use it on.
@@ -1041,13 +1065,46 @@ function View:Button(i)
 	-- The template's right-click calls UseContainerItem. From an addon button
 	-- that call is blocked in combat ("only available to the Blizzard UI").
 	-- Swallow it. The secure button above runs /use instead, which is allowed.
-	-- A quest item has no secure /use (that would equip it). Out of combat its
-	-- own click still runs. In a fight it does not call UseContainerItem.
+	-- A quest starter does not take this click: UseContainerItem equips it.
+	-- That right-click is the game's bag button, from the secure button.
 	local origClick = b:GetScript("OnClick")
 	b.origClick = origClick
 	if origClick then
 		b:SetScript("OnClick", function(self, button, ...)
 			if button == "RightButton" then
+				-- Out of combat only, and only on this slot. Never on the secure
+				-- button's PreClick: that taints the /use and combat clicks die.
+				if not InCombatLockdown() then
+					local bag = self.bagID
+					if type(bag) ~= "number" and self:GetParent() and self:GetParent().GetID then bag = self:GetParent():GetID() end
+					local slot = self:GetID()
+					if not ns.isSecret(bag) and not ns.isSecret(slot) and type(bag) == "number" and type(slot) == "number" then
+						local where = bag .. " " .. slot
+						local useBtn = self.use
+						local kind = useBtn and useBtn.GetAttribute and useBtn:GetAttribute("type2")
+						local used
+						if kind == "item" then used = useBtn:GetAttribute("item2")
+						elseif kind == "macro" then used = (useBtn:GetAttribute("macrotext2") or ""):match("^/use (.+)$") end
+						local now = GetTime()
+						local quiet = useBtn and useBtn.toldAt and type(now) == "number" and now - useBtn.toldAt < 0.5
+						local function nameAt(spot)
+							local b2, s2 = tostring(spot or ""):match("^(%-?%d+) (%d+)$")
+							local link = b2 and C_Container.GetContainerItemLink(tonumber(b2), tonumber(s2))
+							return (type(link) == "string" and not ns.isSecret(link)) and link or "nothing"
+						end
+						if not self:IsMouseOver() then
+							if useBtn and type(now) == "number" then useBtn.toldAt = now end
+							if not quiet then print("|cff33ff99Zyde|r: skipped that right-click - it landed on the button for " .. nameAt(where) .. ", not the slot under your mouse. Please tell the author.") end
+							return
+						elseif used and used ~= where then
+							if useBtn and type(now) == "number" then useBtn.toldAt = now end
+							if not quiet then print("|cff33ff99Zyde|r: that right-click was set for " .. nameAt(used) .. "; used " .. nameAt(where) .. " instead. Please tell the author.") end
+							-- A quest starter must not fall through to UseContainerItem here.
+							if not self.questStarter then return origClick(self, button, ...) end
+							return
+						end
+					end
+				end
 				if self.questUse and not InCombatLockdown() then
 					return origClick(self, button, ...)
 				end
@@ -1362,24 +1419,28 @@ local function muteTree(f, depth)
 	for _, child in ipairs({ f:GetChildren() }) do muteTree(child, (depth or 0) + 1) end
 end
 
--- Keep each secure use-button over its slot. It is not a child of the bag
--- window, so the window itself does not become protected.
+-- Keep each secure use-button over its slot. It stays on the use layer, not
+-- on the bag window, so the window itself does not become protected.
 local function placeUse(b, active)
 	local use = b.use
 	if not use or InCombatLockdown() then return end
 	if not active or b.empty or not b:IsShown() or not b:IsVisible() or cursorHolding() then
 		use:Hide()
+		b.questStarter = nil
 		if b.alt then b.alt:Hide() end
 		if b.move then b.move:Hide() end
 		return
 	end
 	local left, top = b:GetLeft(), b:GetTop()
 	if ns.isSecret(left) or ns.isSecret(top) or type(left) ~= "number" or type(top) ~= "number" then return end
+	-- Screen position on the use layer. The button is not a child of the bag
+	-- window: that protected the window, and the bags would not open.
 	if use.lx ~= left or use.ly ~= top then
 		use.lx, use.ly = left, top
 		use:ClearAllPoints()
 		use:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 	end
+	if use.SetMouseMotionEnabled then use:SetMouseMotionEnabled(true) end
 	local bag = b.bagID
 	if type(bag) ~= "number" and b:GetParent() and b:GetParent().GetID then bag = b:GetParent():GetID() end
 	local slot = b:GetID()
@@ -1454,47 +1515,12 @@ local function placeUse(b, active)
 			wantQuest = true
 		end
 	end
-	-- Default bags right-click this slot and UseContainerItem runs. That starts
-	-- the quest and does not equip. The secure button over the slot was the one
-	-- equipping Pendant of Myzrael (type2=item), or eating the click when it
-	-- forwarded to a hidden bag button and nothing happened. Step off the slot
-	-- and give the click back to the template.
-	if wantQuest and b.origClick then
-		b.questUse = true
-		use.itemKey = nil
-		use.clickMode = nil
-		use.potClicks = nil
-		use:SetAttribute("type", nil)
-		use:SetAttribute("*type", nil)
-		use:SetAttribute("type1", nil)
-		use:SetAttribute("*type1", nil)
-		use:SetAttribute("type2", nil)
-		use:SetAttribute("*type2", nil)
-		use:SetAttribute("item", nil)
-		use:SetAttribute("*item", nil)
-		use:SetAttribute("item1", nil)
-		use:SetAttribute("*item1", nil)
-		use:SetAttribute("item2", nil)
-		use:SetAttribute("*item2", nil)
-		use:SetAttribute("spell1", nil)
-		use:SetAttribute("*spell1", nil)
-		use:SetAttribute("spell2", nil)
-		use:SetAttribute("*spell2", nil)
-		if use:IsShown() then use:Hide() end
-		return
-	end
-	if b.wrappedClick and b:GetScript("OnClick") ~= b.wrappedClick then
-		b:SetScript("OnClick", b.wrappedClick)
-	end
-	local questSpell = wantQuest and questUseSpell(bag, slot) or nil
-	local questGear = false
-	if wantQuest and not questSpell then
-		local info = C_Container.GetContainerItemInfo(bag, slot)
-		questGear = info and itemEquippable(info.itemID) or false
-	end
+	-- One path for a quest starter: click the game's own bag button.
+	-- Its right-click is UseContainerItem from Blizzard code, which starts
+	-- the quest. A secure type=item action calls EquipItemByName, so this
+	-- button never keeps an item action. The slot's own click is not a second
+	-- path (that equips the pendant).
 	local questClick = wantQuest and defaultBagButton(bag, slot) or nil
-	local questBtn = (wantQuest and not questSpell and not questGear) and questClick or nil
-	local quest = (questSpell or questClick or questGear) and true or false
 	if wantQuest and b.SetAttribute then
 		-- The slot itself is a ContainerFrameItemButton. If it still has a
 		-- secure item action, a right-click that reaches it equips the gear.
@@ -1543,14 +1569,34 @@ local function placeUse(b, active)
 			use:SetAttribute("*macrotext2", "/use " .. where)
 		elseif questClick then
 			use:SetAttribute("forward", nil)
+			use:SetAttribute("type", nil)
+			use:SetAttribute("*type", nil)
+			use:SetAttribute("type1", nil)
+			use:SetAttribute("*type1", nil)
 			use:SetAttribute("type2", "click")
 			use:SetAttribute("*type2", "click")
+			use:SetAttribute("item1", nil)
+			use:SetAttribute("*item1", nil)
+			use:SetAttribute("item2", nil)
+			use:SetAttribute("*item2", nil)
+			use:SetAttribute("spell2", nil)
+			use:SetAttribute("*spell2", nil)
+			use:SetAttribute("macrotext2", nil)
+			use:SetAttribute("*macrotext2", nil)
 			use:SetAttribute("clickbutton2", questClick)
 			use:SetAttribute("*clickbutton2", questClick)
 		elseif wantQuest then
 			use:SetAttribute("forward", nil)
+			use:SetAttribute("type", nil)
+			use:SetAttribute("*type", nil)
+			use:SetAttribute("type1", nil)
+			use:SetAttribute("*type1", nil)
 			use:SetAttribute("type2", nil)
 			use:SetAttribute("*type2", nil)
+			use:SetAttribute("item1", nil)
+			use:SetAttribute("*item1", nil)
+			use:SetAttribute("item2", nil)
+			use:SetAttribute("*item2", nil)
 		else
 			-- /use, not the "item" action. That action calls UseContainerItem,
 			-- which this client blocks in combat. A secure macro is allowed.
@@ -1565,10 +1611,9 @@ local function placeUse(b, active)
 	-- A spell waiting for an item (Feed Pet, a sharpening stone, a poison, Disenchant): the
 	-- left-click on the item has to be the secure button's too. Through the slot's own click
 	-- it's addon code, and the game forbids it ("was blocked calling UseContainerItem()").
-	-- A quest starter's left click still casts that use when the item has one.
-	-- The right click is the game bag button (type2 above), not this left click.
+	-- A quest starter does not use this left click. Its one path is the right-click above.
 	local aiming = SpellCanTargetItem and SpellCanTargetItem() and true or false
-	local mode = (aiming and "aim:" or (questSpell and ("spell:" .. questSpell) or (quest and "quest:" or "norm:"))) .. where
+	local mode = (aiming and "aim:" or "norm:") .. where
 	if use.clickMode ~= mode then
 		use.clickMode = mode
 		use:SetAttribute("macrotext1", nil)
@@ -1577,36 +1622,10 @@ local function placeUse(b, active)
 		use:SetAttribute("*clickbutton1", nil)
 		use:SetAttribute("spell1", nil)
 		use:SetAttribute("*spell1", nil)
-		if aiming then
+		if aiming and not wantQuest then
 			use:SetAttribute("type1", "item")
 			use:SetAttribute("*type1", "item")
 			use:RegisterForClicks("LeftButtonDown", "LeftButtonUp", "RightButtonDown", "RightButtonUp")
-			if use.SetPassThroughButtons then use:SetPassThroughButtons("MiddleButton") end
-		elseif questSpell then
-			use:SetAttribute("type1", "spell")
-			use:SetAttribute("*type1", "spell")
-			use:SetAttribute("spell1", questSpell)
-			use:SetAttribute("*spell1", questSpell)
-			use:RegisterForClicks("LeftButtonUp", "RightButtonDown", "RightButtonUp")
-			if use.SetPassThroughButtons then use:SetPassThroughButtons("MiddleButton") end
-		elseif questBtn then
-			local clickName = questBtn.GetName and questBtn:GetName()
-			if type(clickName) ~= "string" or clickName == "" then
-				clickName = "ZydeForeverBagQuestClick"
-				_G[clickName] = questBtn
-			end
-			use:SetAttribute("type1", "macro")
-			use:SetAttribute("*type1", "macro")
-			use:SetAttribute("macrotext1", "/click " .. clickName .. " RightButton")
-			use:SetAttribute("*macrotext1", "/click " .. clickName .. " RightButton")
-			use:RegisterForClicks("LeftButtonUp", "RightButtonDown", "RightButtonUp")
-			if use.SetPassThroughButtons then use:SetPassThroughButtons("MiddleButton") end
-		elseif quest then
-			-- Equippable quest item, spell not loaded yet. Hold the click so it
-			-- does not equip. The next refresh casts the use once the spell is known.
-			use:SetAttribute("type1", nil)
-			use:SetAttribute("*type1", nil)
-			use:RegisterForClicks("LeftButtonUp", "RightButtonDown", "RightButtonUp")
 			if use.SetPassThroughButtons then use:SetPassThroughButtons("MiddleButton") end
 		else
 			use:SetAttribute("type1", nil)
@@ -1621,6 +1640,7 @@ local function placeUse(b, active)
 	-- Re-assert the pot click whenever this slot is not a quest starter.
 	-- A quest starter never gets type2=item back: that action equips the pendant.
 	b.questUse = false
+	b.questStarter = wantQuest and true or false
 	if not wantQuest and not game and not atVendor and not aiming then
 		local macro = "/use " .. where
 		if use:GetAttribute("type2") ~= "macro" or use:GetAttribute("macrotext2") ~= macro then
@@ -1646,7 +1666,12 @@ local function placeUse(b, active)
 	else
 		use.potClicks = nil
 	end
-	if use:GetFrameStrata() ~= "DIALOG" then use:SetFrameStrata("DIALOG") end
+	if wantQuest and not questClick then
+		-- No game button to hand the click to. Do not show a secure item
+		-- button, and do not call UseContainerItem from this slot: both equip.
+		if use:IsShown() then use:Hide() end
+		return
+	end
 	local lvl = (b:GetFrameLevel() or 1) + 20
 	if use:GetFrameLevel() ~= lvl then use:SetFrameLevel(lvl) end
 	use:Show()
