@@ -233,6 +233,11 @@ local function tooltipBlocks(spellID, journalID, have)
 	if journalID and C_TooltipInfo and C_TooltipInfo.GetMountByID then
 		if scan(ns.safe(C_TooltipInfo.GetMountByID, journalID)) then return true end
 	end
+	-- The plain summon spell does not carry the riding line. This tooltip
+	-- does, and indoors is not part of the question.
+	if spellID and C_TooltipInfo and C_TooltipInfo.GetMountBySpellID then
+		if scan(ns.safe(C_TooltipInfo.GetMountBySpellID, spellID, false)) then return true end
+	end
 	if spellID and C_TooltipInfo and C_TooltipInfo.GetSpellByID then
 		if scan(ns.safe(C_TooltipInfo.GetSpellByID, spellID)) then return true end
 	end
@@ -245,10 +250,9 @@ local function tooltipBlocks(spellID, journalID, have)
 	return textBlocks(desc, have)
 end
 
--- True, false, or nil when neither the spell nor the journal said.
--- The journal's usable flag is not enough: it stays true for Cerulean
--- Prideclaw on a character who never learned Journeyman, and that mount
--- then comes back around in the rotation.
+-- True, false, or nil when the spell did not say.
+-- GetMountInfoByID's usable flag stays true for Cerulean Prideclaw
+-- (spell 1309208) without Journeyman Riding. That flag is not a yes.
 local function spellUsable(spellID)
 	local fn = (C_Spell and C_Spell.IsSpellUsable) or IsUsableSpell
 	if not fn or not plainNumber(spellID) then return nil end
@@ -260,9 +264,35 @@ end
 local function usableNow(spellID, flagged)
 	local spell = spellUsable(spellID)
 	if spell == false then return false end
-	if not ns.isSecret(flagged) and flagged == true then return true end
 	if not ns.isSecret(flagged) and flagged == false then return false end
 	return spell
+end
+
+-- The usability error is only present when the requirement failed, so a
+-- named riding rank here drops the mount even if our own rank read is 0.
+local function unmetRiding(text)
+	if ns.isSecret(text) or type(text) ~= "string" or text == "" then return false end
+	local lower = text:lower()
+	for _, r in ipairs(RIDING) do
+		if lower:find(r.name:lower(), 1, true) then return true end
+	end
+	return lower:find("riding", 1, true) and (lower:find("requires", 1, true) or lower:match("%(%d+%)")) and true or false
+end
+
+-- An error from this call means the requirement is unmet. The journal
+-- list flag does not get a vote. Indoors is left out so town does not
+-- wipe the list.
+local function rideBlocked(m, have)
+	local journal = C_MountJournal
+	local fn = journal and journal.GetMountUsabilityByID
+	local id = plainNumber(m.journalID)
+	if not id and journal and journal.GetMountFromSpell and plainNumber(m.spellID) then
+		id = plainNumber(ns.safe(journal.GetMountFromSpell, m.spellID))
+	end
+	if not fn or not id then return false end
+	local usable, err = ns.safe(fn, id, false)
+	if usable == false and unmetRiding(err) then return true end
+	return textBlocks(err, have)
 end
 
 local function dropUnrideable(list)
@@ -275,10 +305,11 @@ local function dropUnrideable(list)
 	end
 	local kept = {}
 	for _, m in ipairs(list) do
-		-- A red or unmet riding requirement always drops it. The journal's
-		-- usable flag is only trusted when some other mount can be summoned
-		-- right now, so standing in town does not empty the list.
-		local blocked = tooltipBlocks(m.spellID, m.journalID, have)
+		-- A riding or level failure always drops it, including when the
+		-- journal still says the mount is usable. A spell that is merely
+		-- unusable right now waits until some other mount can be summoned,
+		-- so standing in town does not empty the list.
+		local blocked = tooltipBlocks(m.spellID, m.journalID, have) or rideBlocked(m, have)
 		if not blocked and any and now[m] == false then blocked = true end
 		if not blocked then kept[#kept + 1] = m end
 	end
