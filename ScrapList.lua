@@ -183,9 +183,11 @@ local function rank()
 		if a.value ~= b.value then return a.value < b.value end
 		return a.bag * 100 + a.slot < b.bag * 100 + b.slot
 	end)
-	for i = 1, math.min(3, #all) do
-		ranked[i] = all[i]
-		for _, s in ipairs(all[i].slots) do rankBySlot[s.bag .. ":" .. s.slot] = i end
+	for i, e in ipairs(all) do
+		ranked[i] = e
+		if i <= 3 then
+			for _, s in ipairs(e.slots) do rankBySlot[s.bag .. ":" .. s.slot] = i end
+		end
 	end
 	-- Some item info wasn't cached yet: try again shortly.
 	if missing and not retryPending then
@@ -302,9 +304,11 @@ local slots = { makeSlot(1), makeSlot(2), makeSlot(3) }
 
 local function drawWin(show)
 	if not show or #ranked == 0 then win:Hide() return end
+	local n = 0
 	for i, b in ipairs(slots) do
 		local e = ranked[i]
 		if e then
+			n = n + 1
 			b.icon:SetTexture(e.icon)
 			b.count:SetText(e.count > 1 and e.count or "")
 			b.value:SetText(money(e.value))
@@ -313,7 +317,7 @@ local function drawWin(show)
 			b:Hide()
 		end
 	end
-	win:SetWidth(math.max(#ranked * SIZE + (#ranked + 1) * GAP, win.title:GetStringWidth() + 16))
+	win:SetWidth(math.max(n * SIZE + (n + 1) * GAP, win.title:GetStringWidth() + 16))
 	win:Show()
 end
 
@@ -379,8 +383,9 @@ local function tooltipLine(tooltip)
 	if not showing or not tooltip.GetItem then return end
 	local _, link = tooltip:GetItem()
 	if not link then return end
-	for i, e in ipairs(ranked) do
-		if e.link == link then
+	for i = 1, math.min(3, #ranked) do
+		local e = ranked[i]
+		if e and e.link == link then
 			tooltip:AddLine(("Scrap first #%d  (%s)"):format(i, money(e.value)), unpack(BADGE_COLORS[i]))
 			return
 		end
@@ -395,13 +400,15 @@ refresh = function()
 		showing = false
 		win:Hide()
 		markBlizzardBags(false)
+		if ns.RefreshScrapPopup then ns.RefreshScrapPopup() end
 		return
 	end
+	rank()
 	showing = testing or freeSlots() == 0
-	if showing then rank() end
 	drawWin(showing)
 	markBlizzardBags(showing)
 	if ns.BagWindowRepaint then ns.BagWindowRepaint() end
+	if ns.RefreshScrapPopup then ns.RefreshScrapPopup() end
 end
 
 local pending = false
@@ -432,7 +439,7 @@ ev:SetScript("OnEvent", function(_, event)
 		refreshSoon()
 		return
 	end
-	if event == "GET_ITEM_INFO_RECEIVED" and not showing then return end
+	if event == "GET_ITEM_INFO_RECEIVED" and not showing and not (ns.ScrapPopupShown and ns.ScrapPopupShown()) then return end
 	refreshSoon()
 end)
 
@@ -455,6 +462,58 @@ ns.Scrap = {
 	-- For the bag window: this slot's place on the scrap list (1-3) while it shows, and its color.
 	Rank = function(bag, slot) if showing then return rankBySlot[bag .. ":" .. slot] end end,
 	COLORS = BADGE_COLORS,
+	-- Only items you marked (the junk bar). Sellable items are not added.
+	Items = function()
+		local out = {}
+		if not ns.MarkedJunkIDs then return out end
+		local counts, icons, links = {}, {}, {}
+		if ns.Bags and ns.Bags.items then
+			for _, info in ipairs(ns.Bags.items()) do
+				local id = info.itemID
+				if type(id) == "number" and not (ns.isSecret and ns.isSecret(id)) and ns.IsMarkedJunk and ns.IsMarkedJunk(id) then
+					local n = info.stackCount
+					if (ns.isSecret and ns.isSecret(n)) or type(n) ~= "number" then n = 1 end
+					counts[id] = (counts[id] or 0) + n
+					if not icons[id] then icons[id] = info.iconFileID end
+					if not links[id] then links[id] = info.hyperlink end
+				end
+			end
+		end
+		local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+		for _, id in ipairs(ns.MarkedJunkIDs()) do
+			local link, icon = links[id], icons[id]
+			if not link and getInfo then
+				local name, _, _, _, _, _, _, _, _, tex = getInfo(id)
+				if type(name) == "string" then link = name end
+				icon = icon or tex
+			end
+			out[#out + 1] = { itemID = id, link = link, icon = icon, count = counts[id] or 0 }
+		end
+		table.sort(out, function(a, b)
+			local al = type(a.link) == "string" and a.link or ""
+			local bl = type(b.link) == "string" and b.link or ""
+			if al ~= bl then return al < bl end
+			return a.itemID < b.itemID
+		end)
+		return out
+	end,
+	Drop = function(itemID)
+		if not itemID or (ns.isSecret and ns.isSecret(itemID)) then return end
+		local link
+		if ns.Bags and ns.Bags.items then
+			for _, info in ipairs(ns.Bags.items()) do
+				if info.itemID == itemID and type(info.hyperlink) == "string" then link = info.hyperlink break end
+			end
+		end
+		if not link then
+			local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+			local name = getInfo and select(1, getInfo(itemID))
+			if type(name) == "string" then link = name end
+		end
+		if ns.SetMarkedJunk then ns.SetMarkedJunk(itemID, false) end
+		print("|cff66ccffZyde_Forever|r: " .. (link or "item") .. " is off the scrap list")
+		refresh()
+	end,
 	Toggle = function()
 		ns.setFeature("scrap", not ns.featureWanted("scrap"))
 		print("|cff66ccffZyde_Forever|r: scrap list " .. (ns.F("scrap") and "on" or "off"))

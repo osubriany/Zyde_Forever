@@ -1,0 +1,121 @@
+-- Move loot rolls: drag the roll windows themselves. One saved spot for the
+-- stack. There is no extra anchor to place and lock.
+local _, ns = ...
+
+local dragging = false
+local placing = false
+local armed = {}
+
+local function db()
+	ZydeForeverDB = ZydeForeverDB or {}
+	return ZydeForeverDB
+end
+
+local function secret(v) return ns.isSecret and ns.isSecret(v) end
+
+local function frameCount()
+	local n = NUM_GROUP_LOOT_FRAMES
+	if type(n) ~= "number" or n < 1 then return 4 end
+	return n
+end
+
+local function shownFrames()
+	local list = {}
+	for i = 1, frameCount() do
+		local f = _G["GroupLootFrame" .. i]
+		if f and f.IsShown and f:IsShown() then list[#list + 1] = f end
+	end
+	return list
+end
+
+local function stride(frame)
+	local h = frame:GetHeight()
+	if secret(h) or type(h) ~= "number" or h < 10 then return 68 end
+	return h + 4
+end
+
+local function saved()
+	local p = db().rollPos
+	if type(p) ~= "table" or type(p.x) ~= "number" or type(p.y) ~= "number" then return nil end
+	return p
+end
+
+-- Put every open roll window in the remembered spot, stacked downward.
+local function placeShown()
+	if placing or dragging or not ns.F("rollMove") then return end
+	local p = saved()
+	if not p then return end
+	local list = shownFrames()
+	if #list == 0 then return end
+	placing = true
+	local y = p.y
+	for _, frame in ipairs(list) do
+		frame:ClearAllPoints()
+		frame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x, y)
+		y = y - stride(frame)
+	end
+	placing = false
+end
+
+-- The dragged window's screen spot becomes the top of the stack.
+local function saveFrom(frame)
+	local left, top = frame:GetLeft(), frame:GetTop()
+	if secret(left) or secret(top) or type(left) ~= "number" or type(top) ~= "number" then return end
+	local index = 1
+	for i, f in ipairs(shownFrames()) do
+		if f == frame then index = i break end
+	end
+	db().rollPos = { x = left, y = top + (index - 1) * stride(frame) }
+end
+
+local function arm(frame)
+	if not frame or armed[frame] or not frame.HookScript then return end
+	armed[frame] = true
+	frame:SetMovable(true)
+	frame:SetClampedToScreen(true)
+	frame:RegisterForDrag("LeftButton")
+	local prevStart = frame:GetScript("OnDragStart")
+	local prevStop = frame:GetScript("OnDragStop")
+	frame:SetScript("OnDragStart", function(self)
+		if prevStart then prevStart(self) end
+		if not ns.F("rollMove") then return end
+		dragging = true
+		if not pcall(self.StartMoving, self) then dragging = false end
+	end)
+	frame:SetScript("OnDragStop", function(self)
+		pcall(self.StopMovingOrSizing, self)
+		dragging = false
+		if ns.F("rollMove") then saveFrom(self) end
+		if prevStop then prevStop(self) end
+		if ns.F("rollMove") then placeShown() end
+	end)
+	pcall(frame.HookScript, frame, "OnShow", function() C_Timer.After(0, placeShown) end)
+	pcall(frame.HookScript, frame, "OnHide", function() C_Timer.After(0, placeShown) end)
+	-- The item icon is its own button, so a drag that starts there moves the roll too.
+	local icon = frame.IconFrame or frame.Icon
+	if icon and icon.RegisterForDrag and not icon.zydeRollDrag then
+		icon.zydeRollDrag = true
+		icon:RegisterForDrag("LeftButton")
+		local start, stop = frame:GetScript("OnDragStart"), frame:GetScript("OnDragStop")
+		icon:SetScript("OnDragStart", function() if start then start(frame) end end)
+		icon:SetScript("OnDragStop", function() if stop then stop(frame) end end)
+	end
+end
+
+local function armAll()
+	for i = 1, frameCount() do arm(_G["GroupLootFrame" .. i]) end
+end
+
+local events = CreateFrame("Frame")
+events:RegisterEvent("PLAYER_LOGIN")
+events:RegisterEvent("START_LOOT_ROLL")
+events:SetScript("OnEvent", function()
+	armAll()
+	C_Timer.After(0, placeShown)
+end)
+
+ns.OnFeatureChanged(function(key)
+	if key ~= "rollMove" then return end
+	armAll()
+	if ns.F("rollMove") then placeShown() end
+end)

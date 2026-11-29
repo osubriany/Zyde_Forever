@@ -47,6 +47,7 @@ VendorList.lua
 AutoRepair.lua
 Recipes.lua
 LFGHelper.lua
+LootRollMove.lua
 
 # GearAdvisor (gear upgrade scoring, /ga), merged in 2026-11-11. Its own private table, zyde.GA.
 GearAdvisor\Config.lua

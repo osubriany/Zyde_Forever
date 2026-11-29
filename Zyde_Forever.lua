@@ -231,6 +231,7 @@ local FEATURES = {
 	{ key = "nodeGlow", short = "herbs, ore, chests", label = "Herb, ore and chest glow", desc = "A colored glow and icon on herbs (green) and ore (copper) you can gather with your professions, and on chests (gold), within 30 yards. Brighter on the one you face" },
 	{ key = "guildRoster", short = "class colors, levels, zones", label = "Guild member list", desc = "In the Guild & Communities window: online members' names in class colors, each member's level at the right (colored by how near your level), and their zone when you hover them" },
 	{ key = "lfg", short = "groups that fit you", label = "Group finder helper", desc = "Beside Looking For Group: groups with room for your role first, one-click whisper to the leader" },
+	{ key = "rollMove", short = "drag the roll windows", label = "Move loot rolls", desc = "Drag a loot roll window to move the rolls. Later rolls open in that spot. The position is remembered. Off until you tick it", defaultOff = true },
 	{ key = "bagWindow", short = "one bag, sorted for you", label = "One bag window", desc = "All your bags in one window, sorted into sections by itself: Perma (never delete: Hearthstone, Philosopher's Stone, profession tools), Quest, Junk, Keys (your keyring), gear, food and potions, profession goods, and your empty slots. Items work as in the normal bags (right-click to use or sell, drag, shift-click to link). Alt-click an item to put it in Perma or take it out. Double-click a heading to fold it. The Bank button shows how full the bank is (90/90 FULL when it is full), or /zyde bank opens it from the last visit and leaves your bags open. At a banker that is the real bank, with a row to buy the next bank slot and swap bank bags. Off while Baganator is loaded", conflict = "Baganator", reload = true },
 	{ key = "bagOrder", short = "slots as packed", label = "Bag order", desc = "Under One bag window. Each bag's own slots, in the order that bag holds them, including every empty slot. Drag items between those slots; they stay where you put them. Alt+right-click marks an item instead of Perma: no border, then a gray Keep border, a gold Useful border, a red Important border, then clear. Left-click, right-click, and Alt+left-click stay as they are. Off: sections, sorting, and the drop slot stay", defaultOff = true },
 	{ key = "itemCounts", short = "counts on tooltips", label = "Item counts", desc = "On an item's tooltip: how many are in your bags, backpack included, and how many each of your other characters had last time they were logged in. The bank is included after that character opens it. Worn copies are listed when one is equipped" },
@@ -1923,7 +1924,7 @@ local CATEGORIES = {
 			{ "radial", children = {}, choosers = { "radialUse" }, button = { label = "Set up", click = function() if ns.Radial then ns.Radial.ToggleEditor() end end } },
 		} },
 		{ "Hunter", { "ammo", "petCare", "autoTrack" } },
-		{ "Groups", { "lfg", "guildRoster", "markerWheel", "pullLight" } },
+		{ "Groups", { "lfg", "guildRoster", "markerWheel", "pullLight", "rollMove" } },
 	},
 	{
 		{ "Questing & leveling", {
