@@ -68,12 +68,43 @@ local function saveFrom(frame)
 	db().rollPos = { x = left, y = top + (index - 1) * stride(frame) }
 end
 
+-- The toast is not a mouse frame. Only the icon and the roll buttons take clicks,
+-- so a drag on the window itself never started. Mouse stays off until the option is on.
+local function useMouse(frame, on)
+	if not frame or not frame.EnableMouse then return end
+	if on then
+		frame:EnableMouse(true)
+		if frame.SetMouseClickEnabled then frame:SetMouseClickEnabled(true) end
+		if frame.SetMouseMotionEnabled then frame:SetMouseMotionEnabled(true) end
+		frame.zydeRollMouse = true
+	elseif frame.zydeRollMouse then
+		frame:EnableMouse(false)
+		if frame.SetMouseClickEnabled then frame:SetMouseClickEnabled(false) end
+		frame.zydeRollMouse = nil
+	end
+end
+
 local function arm(frame)
 	if not frame or armed[frame] or not frame.HookScript then return end
 	armed[frame] = true
 	frame:SetMovable(true)
 	frame:SetClampedToScreen(true)
 	frame:RegisterForDrag("LeftButton")
+	useMouse(frame, ns.F("rollMove"))
+	-- The group loot container anchors every roll to itself. Put them back
+	-- on the saved spot after that, or a drag never sticks.
+	if frame.SetPoint and not frame.zydeRollPoints then
+		frame.zydeRollPoints = true
+		hooksecurefunc(frame, "SetPoint", function(self)
+			if placing or dragging or not ns.F("rollMove") or not saved() then return end
+			if self.zydeRollQueued then return end
+			self.zydeRollQueued = true
+			C_Timer.After(0, function()
+				self.zydeRollQueued = nil
+				placeShown()
+			end)
+		end)
+	end
 	local prevStart = frame:GetScript("OnDragStart")
 	local prevStop = frame:GetScript("OnDragStop")
 	frame:SetScript("OnDragStart", function(self)
@@ -116,6 +147,11 @@ end)
 
 ns.OnFeatureChanged(function(key)
 	if key ~= "rollMove" then return end
+	local on = ns.F("rollMove")
 	armAll()
-	if ns.F("rollMove") then placeShown() end
+	for i = 1, frameCount() do
+		local frame = _G["GroupLootFrame" .. i]
+		if frame then useMouse(frame, on) end
+	end
+	if on then placeShown() end
 end)
