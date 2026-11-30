@@ -1134,3 +1134,23 @@ ns.FlightTimeData.forever = {
     },
   },
 }
+
+-- Recorded on WoW Forever by Zyde Forever players (the flight timer remembers each landing).
+-- Our own measurements, not from InFlight; they come last, so they win over the tables above.
+ns.FlightTimeData.recorded = {
+  ["Horde"] = {
+    [21] = { -- Kargath
+      [11] = 498,   -- Undercity
+      [56] = 281,   -- Stonard
+      [3203] = 128, -- Rog'mar
+    },
+    [56] = { -- Stonard
+      [11] = 752,   -- Undercity
+      [17] = 498,   -- Hammerfall
+    },
+    [3203] = { -- Rog'mar
+      [11] = 583,   -- Undercity
+      [56] = 154,   -- Stonard
+    },
+  },
+}

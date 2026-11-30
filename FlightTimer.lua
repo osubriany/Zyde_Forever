@@ -41,7 +41,7 @@ local function build()
 	if published then return end
 	published, idByName = {}, {}
 	local data = ns.FlightTimeData or {}
-	for _, era in ipairs({ data.classic or {}, data.forever or {} }) do
+	for _, era in ipairs({ data.classic or {}, data.forever or {}, data.recorded or {} }) do
 		local nodes = era[faction] or {}
 		for from, dests in pairs(nodes) do
 			published[from] = published[from] or {}
