@@ -1,5 +1,6 @@
--- Move loot rolls: drag the roll windows themselves. One saved spot for the
--- stack. There is no extra anchor to place and lock.
+-- Move loot rolls: drag the roll windows themselves, or /zyde rolls for a box
+-- to drag when no roll is up (a drag on the roll itself didn't always take).
+-- One saved spot for the stack.
 local _, ns = ...
 
 local dragging = false
@@ -145,8 +146,64 @@ events:SetScript("OnEvent", function()
 	C_Timer.After(0, placeShown)
 end)
 
+-- /zyde rolls: a box where the rolls open. Drag it, then /zyde rolls (or its
+-- Done) to put it away.
+local mover
+local function makeMover()
+	if mover then return mover end
+	mover = CreateFrame("Frame", "ZydeForeverRollMover", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+	mover:SetSize(260, 64)
+	mover:SetFrameStrata("DIALOG")
+	mover:SetClampedToScreen(true)
+	mover:SetMovable(true)
+	mover:EnableMouse(true)
+	mover:RegisterForDrag("LeftButton")
+	if mover.SetBackdrop then
+		mover:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
+		mover:SetBackdropColor(0.1, 0.1, 0.12, 0.85)
+		mover:SetBackdropBorderColor(1, 0.82, 0.2, 1)
+	end
+	local text = mover:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	text:SetPoint("CENTER", 0, 6)
+	text:SetText("Loot rolls open here")
+	local hint = mover:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+	hint:SetPoint("TOP", text, "BOTTOM", 0, -4)
+	hint:SetText("Drag me. Click to finish.")
+	mover:SetScript("OnDragStart", function(self) self.dragged = true self:StartMoving() end)
+	mover:SetScript("OnDragStop", function(self)
+		self:StopMovingOrSizing()
+		local left, top = self:GetLeft(), self:GetTop()
+		if not secret(left) and not secret(top) and type(left) == "number" and type(top) == "number" then
+			db().rollPos = { x = left, y = top }
+			placeShown()
+		end
+	end)
+	mover:SetScript("OnMouseUp", function(self, button)
+		if self.dragged then self.dragged = nil return end -- (the end of a drag, not a click)
+		if button == "LeftButton" then self:Hide() end
+	end)
+	mover:SetScript("OnHide", function(self) self:StopMovingOrSizing() end)
+	mover:Hide()
+	return mover
+end
+
+function ns.RollMover()
+	if not ns.F("rollMove") then
+		print("|cff66ccffZyde_Forever|r: tick Move loot rolls in /zyde first")
+		return
+	end
+	local m = makeMover()
+	if m:IsShown() then m:Hide() return end
+	m:ClearAllPoints()
+	local p = saved()
+	if p then m:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x, p.y)
+	else m:SetPoint("CENTER", 0, 120) end
+	m:Show()
+end
+
 ns.OnFeatureChanged(function(key)
 	if key ~= "rollMove" then return end
+	if not ns.F("rollMove") and mover then mover:Hide() end
 	local on = ns.F("rollMove")
 	armAll()
 	for i = 1, frameCount() do

@@ -403,8 +403,9 @@ refresh = function()
 		if ns.RefreshScrapPopup then ns.RefreshScrapPopup() end
 		return
 	end
-	rank()
 	showing = testing or freeSlots() == 0
+	-- (ranked only while the list shows: it reads every bag slot, and this runs on each bag change)
+	if showing then rank() end
 	drawWin(showing)
 	markBlizzardBags(showing)
 	if ns.BagWindowRepaint then ns.BagWindowRepaint() end

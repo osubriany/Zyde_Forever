@@ -259,14 +259,13 @@ end
 
 -- A yellow ! on an item that starts a quest you haven't taken yet: click it.
 -- Our own texture, so the slot button's own quest marks stay out of the way.
-local QUEST_BANG = "Interface\\ContainerFrame\\UI-Icon-QuestBang"
 local function setBang(b, show)
 	local own = b.IconQuestTexture or _G[(b:GetName() or "") .. "IconQuestTexture"]
 	if own then own:Hide() end
 	if show and not b.bang then
 		b.bang = b:CreateTexture(nil, "OVERLAY", nil, 6)
 		b.bang:SetAllPoints()
-		b.bang:SetTexture(QUEST_BANG)
+		b.bang:SetTexture("Interface\\ContainerFrame\\UI-Icon-QuestBang")
 	end
 	if b.bang then b.bang:SetShown(show and true or false) end
 end
@@ -779,6 +778,8 @@ local function collapsed() db().bagCollapsed = db().bagCollapsed or {} return db
 -- A heading used to fold on any mouse-up still over it. The bar is as wide as
 -- the window, so a short click, a drag that ends there, or the wheel did it.
 -- Now it takes a second click, and the pointer has to stay put.
+local armFold -- (in a block: the file is at Lua's 200-local limit)
+do
 local FOLD_MOVE = 6  -- pixels. Old limit: none (0), any release folded.
 local FOLD_GAP = 0.4 -- seconds between the two clicks.
 
@@ -788,7 +789,7 @@ local function cursorPos()
 	return x, y
 end
 
-local function armFold(btn)
+function armFold(btn)
 	btn:RegisterForClicks("LeftButtonUp")
 	btn:SetScript("OnMouseDown", function(self, mouse)
 		if mouse ~= "LeftButton" then return end
@@ -816,6 +817,7 @@ local function armFold(btn)
 		self.foldAt = nil
 		if self.fold then self.fold(self) end
 	end)
+end
 end
 
 function View:Holder(bag)
@@ -892,6 +894,15 @@ end
 -- Filled in once the cursor helper exists. A right-click with the compose
 -- window open attaches the item. Returns true when that click is handled.
 local transferAtBank, attachToMail
+-- (the bank is open. Up here: the slot's own right-click calls it, and further
+-- down it was a nil global there - every such click was a Lua error)
+local function bankVisit()
+	local f = _G.BankFrame
+	if not f or not f.IsShown then return false end
+	local shown = f:IsShown()
+	if ns.isSecret(shown) or not shown then return false end
+	return true
+end
 
 local function postToAuction(b)
 	local ah = AuctionHouseFrame
@@ -1272,13 +1283,6 @@ end
 -- At a banker, a right-click moves the item. The game's own slot button does
 -- that (into the bank from your bags, out of the bank from a bank slot). Our
 -- use button would use or equip it instead.
-local function bankVisit()
-	local f = _G.BankFrame
-	if not f or not f.IsShown then return false end
-	local shown = f:IsShown()
-	if ns.isSecret(shown) or not shown then return false end
-	return true
-end
 local function isBankBag(bag)
 	if type(bag) ~= "number" then return false end
 	if BANK_MAIN and bag == BANK_MAIN then return true end
@@ -1471,6 +1475,17 @@ local function placeUse(b, active)
 		use:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
 	end
 	if use.SetMouseMotionEnabled then use:SetMouseMotionEnabled(true) end
+	if use:IsShown() and use:IsMouseOver() and not b:IsMouseOver() then
+		use:Hide()
+		use.lx = nil
+		if not use.toldOff then
+			use.toldOff = true
+			local link = C_Container.GetContainerItemLink(b.bagID or 0, b:GetID())
+			print("|cff33ff99Zyde|r: a bag click button sat off its slot (" .. tostring(type(link) == "string" and not ns.isSecret(link) and link or "?")
+				.. ") and was moved back. Please tell the author.")
+		end
+		return
+	end
 	local bag = b.bagID
 	if type(bag) ~= "number" and b:GetParent() and b:GetParent().GetID then bag = b:GetParent():GetID() end
 	local slot = b:GetID()
@@ -2275,8 +2290,37 @@ local function newView(o)
 	win:EnableMouse(true)
 	win:SetMovable(true)
 	win:RegisterForDrag("LeftButton")
-	win:SetScript("OnDragStart", function(self) self:StartMoving() end)
+	-- In a fight the use buttons over the slots can't be moved or hidden (the game
+	-- locks them). So the window stays put, and stays open until the fight ends:
+	-- closed, it left invisible buttons where the slots were, and a right-click
+	-- there (turning the camera) used that item.
+	win:SetScript("OnDragStart", function(self) if not InCombatLockdown() then self:StartMoving() end end)
 	win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() v:SavePos() end)
+	win:HookScript("OnHide", function(self)
+		if not InCombatLockdown() then return end
+		local live = false
+		for _, b in ipairs(v.pool) do
+			if b.use and b.use:IsShown() then live = true break end
+		end
+		if not live then return end
+		C_Timer.After(0, function() if InCombatLockdown() and not self:IsShown() then self:Show() end end)
+		if not v.afterFight then
+			v.afterFight = CreateFrame("Frame")
+			v.afterFight:SetScript("OnEvent", function(f)
+				f:UnregisterEvent("PLAYER_REGEN_ENABLED")
+				self:Hide()
+			end)
+		end
+		v.afterFight:RegisterEvent("PLAYER_REGEN_ENABLED")
+		if not ns.bagOpenTold then
+			ns.bagOpenTold = true
+			print(P .. "the bags close when the fight ends - their item buttons can't be taken away during it")
+		end
+	end)
+	win:HookScript("OnShow", function()
+		-- (opened again by hand: no close waiting for the fight's end)
+		if v.afterFight and not InCombatLockdown() then v.afterFight:UnregisterEvent("PLAYER_REGEN_ENABLED") end
+	end)
 	if win.SetBackdrop then
 		win:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
 		win:SetBackdropColor(0.06, 0.06, 0.07, 0.95)
@@ -3470,9 +3514,8 @@ local function bankBagTexture(bag, index)
 	end
 end
 
-local CHIP_W = S + 10
-local CHIP_TEXT = 26
 function syncBankRow()
+	local CHIP_W, CHIP_TEXT = S + 10, 26
 	if not bankView or not bankView.win.bagRow then return end
 	local win = bankView.win
 	local ids = bankBagContainers()
