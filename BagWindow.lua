@@ -1136,6 +1136,13 @@ function View:Button(i)
 				if self.questUse and not InCombatLockdown() then
 					return origClick(self, button, ...)
 				end
+				-- (in a fight with no click button on this slot: the bags were opened
+				-- during the fight, and the game won't let one be put there now)
+				if InCombatLockdown() and not self.empty and not (self.use and self.use:IsShown())
+					and not ns.bagFightTold then
+					ns.bagFightTold = true
+					print("|cff66ccffZyde_Forever|r: bag items can only be used in a fight if the bags were open before it started - use your action bars or the ring for now")
+				end
 				return
 			end
 			local aimingNow = button == "LeftButton" and SpellCanTargetItem and SpellCanTargetItem()
@@ -1723,6 +1730,7 @@ local function placeUse(b, active)
 end
 local function refreshUses()
 	if InCombatLockdown() then return end
+	ns.bagFightTold = nil -- (the "open the bags before a fight" note: once per fight)
 	local open = false
 	for _, v in pairs(views) do
 		if v.win and v.win:IsShown() then open = true break end
