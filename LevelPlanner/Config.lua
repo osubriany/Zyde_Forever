@@ -107,6 +107,7 @@ LevelPlannerConfig = {
 	hereFirstSlackSeconds = 90, -- ... at most this many seconds more on the route
 	hereTurninYards = 400,      -- turn-ins this close to you (the town you're in) go first, same rule
 	hereTurninAtYards = 40,     -- ...and one you're standing at goes before everything
+	readyTurninSlackSeconds = 60, -- a quest ready to hand in goes as early in the route as this costs (0 = off)
 	amongYards = 80,            -- an objective whose mobs are this close to you comes next, whatever it costs
 	workingMinutes = 4,         -- an objective whose count went up this recently ...
 	workingYards = 400,         -- ... and whose mobs are within this distance comes first: you are working on it
@@ -123,6 +124,8 @@ LevelPlannerConfig = {
 	runSpeed = 7.0,             -- yards per second on foot
 	mountLevel = 40,            -- from this level the planner assumes you ride
 	mountSpeed = 11.2,          -- yards per second mounted (60% mount)
+	mountFastSpeed = 14.0,      -- yards per second on a 100% mount (riding 150)
+	useRidingSkill = true,      -- read your riding skill (75 = 60% mount, 150 = 100%, none = on foot); false: assume a 60% mount from mountLevel
 	detourFactor = 1.3,         -- straight lines are shorter than real paths; multiply by this.
 	                            -- LevelPlanner learns each zone's real factor from your walks (/lp learned)
 	detourMinYards = 200,       -- only walks covering at least this much ground (straight line) are measured
@@ -294,6 +297,7 @@ LevelPlannerConfig = {
 	followQuestInTracker = true, -- the step's quest (if in your log) is followed like clicking it in the quest tracker
 	useTomTom = true,           -- use TomTom's arrow when TomTom is installed
 	arrivedYards = 15,          -- the arrow shows "here" inside this distance
+	viaArrivedYards = 20,       -- a giver in a cave (QuestFixes start.via): the arrow leads to its way in until you are this close to it
 	wayArrivedYards = 10,       -- /way (UI/Way.lua): your own waypoint is reached inside this distance
 	wayCommand = true,          -- false: no /way (only /lp way), e.g. to leave /way to another addon
 	stepSound = true,           -- a quiet sound when a step is finished

@@ -31,6 +31,15 @@ zyde.LP = zyde.LP or {}
 local ns = zyde.LP
 
 ns.QuestFixes = {
+	-- Terror of the Desert Skies (Badlands, starts from the Primitive Drawing): on Forever it's handed in
+	-- at Kargath (the user, 2026-11-28). Questie's turn-in (the Season of Discovery one, far off) made it
+	-- look 4 minutes out of the way. Two IDs in the game's data; the NPC's exact spot is approximate
+	-- (Kargath's quest NPCs stand around 2.4-6.5, 46-47).
+	-- (78823's turn-in is in its entry under Batch 8 below: one entry per ID - a second one replaces the first)
+	[78830] = { name = "Terror of the Desert Skies", finish = { override = true, spawns = { [3] = { { 4.0, 46.5 } } } } },
+	-- Jom-jom's Escape (Riverglades, 16591): Jom-jom is in a cave; its way in is at 77, 27 (the user,
+	-- 2026-11-28). via: the arrow goes there first, then to him (Questie's spot for him is right).
+	[94556] = { name = "Jom-jom's Escape", start = { via = { [16591] = { { 77.0, 27.0 } } }, viaName = "the cave entrance" } },
 	-- Valuable Vantages (Horde, Hillsbrad): place the three Apothecary Vials on peaks.
 	-- Spots from Sportskeeda's walkthrough.
 	[98095] = {
@@ -766,6 +775,8 @@ ns.QuestFixes = {
 	[78823] = {
 		name = "Terror of the Desert Skies",
 		start = { drop = true, name = "Stonevault troggs and Dustbelcher ogres", spawns = { [3] = { { 52.0, 65.0 } } } },
+		-- handed in at Kargath on Forever (the user, 2026-11-28; see 78830 at the top)
+		finish = { override = true, spawns = { [3] = { { 4.0, 46.5 } } } },
 	},
 
 	-- Orders from the Grand Crusader (paladins): take the dinghy south of the Menethil docks to Newman's

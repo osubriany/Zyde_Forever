@@ -719,7 +719,9 @@ function S.BuildQuest(questId, logEntry, opts)
 		local starts = qo.startedBy or {}
 		local pts = npcPoints(starts[1], true)
 		objectPoints(starts[2], pts)
-		local fixStart = #pts == 0 and fix and fix.start
+		-- (a hand-filled giver: where Questie has none, or, with override, where Questie's spot is wrong)
+		local fixStart = fix and fix.start and (#pts == 0 or fix.start.override) and fix.start
+		if fixStart and fixStart.override and fixStart.spawns then pts = {} end
 		if fixStart and fixStart.spawns then pointsFromSpawns(fixStart.spawns, pts) end
 		-- Started by an item that's another quest's REWARD (Forlorn Necklace from Not on Squealing Terms):
 		-- the item comes when you hand that quest in, so this one starts right there, after it. Already
@@ -759,6 +761,9 @@ function S.BuildQuest(questId, logEntry, opts)
 			kind = "pickup", questId = questId, questName = quest.name, points = pts, npcIds = starts[1],
 			work = cfg.npcTalkSeconds or 10, mobXp = 0, label = "Pick up " .. quest.name,
 		}
+		-- a giver inside a cave: the arrow goes to the way in first (fix.start.via, Waypoint.lua)
+		local via = fix and fix.start and fix.start.via and pointsFromSpawns(fix.start.via)[1]
+		if via then pickup.via, pickup.viaName = via, fix.start.viaName or "the cave entrance" end
 		if fixStart and fixStart.drop then
 			-- the quest starts from an item these mobs drop: a few kills, then right-click the item
 			local E = ns.Estimate
@@ -884,8 +889,12 @@ function S.BuildQuest(questId, logEntry, opts)
 	local fin = qo.finishedBy or {}
 	local tpts = npcPoints(fin[1], true)
 	objectPoints(fin[2], tpts)
-	local fixFinish = #tpts == 0 and fix and fix.finish
-	if fixFinish then pointsFromSpawns(fixFinish.spawns, tpts) end
+	-- (a hand-filled turn-in: where Questie has none, or, with override, where Questie's is wrong for Forever)
+	local fixFinish = fix and fix.finish and (#tpts == 0 or fix.finish.override) and fix.finish
+	if fixFinish then
+		if fixFinish.override then tpts, fin = {}, {} end
+		pointsFromSpawns(fixFinish.spawns, tpts)
+	end
 	if #tpts == 0 then return nil, "no turn-in location" end
 	if #tpts > 5 then tpts = clusterAreas(tpts) end
 	quest.stops[#quest.stops + 1] = {
