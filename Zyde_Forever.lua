@@ -231,7 +231,12 @@ local FEATURES = {
 	{ key = "nodeGlow", short = "herbs, ore, chests", label = "Herb, ore and chest glow", desc = "A colored glow and icon on herbs (green) and ore (copper) you can gather with your professions, and on chests (gold), within 30 yards. Brighter on the one you face" },
 	{ key = "guildRoster", short = "class colors, levels, zones", label = "Guild member list", desc = "In the Guild & Communities window: online members' names in class colors, each member's level at the right (colored by how near your level), and their zone when you hover them" },
 	{ key = "lfg", short = "groups that fit you", label = "Group finder helper", desc = "Beside Looking For Group: groups with room for your role first, one-click whisper to the leader" },
-	{ key = "bagWindow", short = "one bag, sorted for you", label = "One bag window", desc = "All your bags in one window, sorted into sections by itself: Perma (never delete: Hearthstone, Philosopher's Stone, profession tools), Quest, Junk, Keys (your keyring), gear, food and potions, profession goods, and your empty slots. Items work as in the normal bags (right-click to use or sell, drag, shift-click to link). Alt-click an item to put it in Perma or take it out. Click a heading to fold it. The Bank button shows how full the bank is (90/90 FULL when it is full), or /zyde bank opens it from the last visit and leaves your bags open. At a banker that is the real bank, with a row to buy the next bank slot and swap bank bags. Off while Baganator is loaded", conflict = "Baganator", reload = true },
+	{ key = "rollMove", short = "drag the roll windows", label = "Move loot rolls", desc = "Drag a loot roll window to move the rolls (or /zyde rolls for a box to drag). Later rolls open in that spot. The position is remembered. Off until you tick it", defaultOff = true },
+	{ key = "bagWindow", short = "one bag, sorted for you", label = "One bag window", desc = "All your bags in one window, sorted into sections by itself: Perma (never delete: Hearthstone, Philosopher's Stone, profession tools), Quest, Junk, Keys (your keyring), gear, food and potions, profession goods, and your empty slots. Items work as in the normal bags (right-click to use or sell, drag, shift-click to link). Alt-click an item to put it in Perma or take it out. Double-click a heading to fold it. The Bank button shows how full the bank is (90/90 FULL when it is full), or /zyde bank opens it from the last visit and leaves your bags open. At a banker that is the real bank, with a row to buy the next bank slot and swap bank bags. Off while Baganator is loaded", conflict = "Baganator", reload = true },
+	{ key = "bagOrder", short = "slots as packed", label = "Bag order", desc = "Under One bag window. Each bag's own slots, in the order that bag holds them, including every empty slot. Drag items between those slots; they stay where you put them. Alt+right-click marks an item instead of Perma: no border, then a gray Keep border, a gold Useful border, a red Important border, then clear. Left-click, right-click, and Alt+left-click stay as they are. Off: sections, sorting, and the drop slot stay", defaultOff = true },
+	{ key = "itemCounts", short = "counts on tooltips", label = "Item counts", desc = "On an item's tooltip: how many are in your bags, backpack included, and how many each of your other characters had last time they were logged in. The bank is included after that character opens it. Worn copies are listed when one is equipped" },
+	{ key = "autoRepair", short = "repair at vendors", label = "Auto repair", desc = "When you open a vendor that repairs, your damaged gear is repaired. Off until you tick it. Guild funds first, under this, pays from the guild bank. Leave that unticked and Repair all uses your own gold", defaultOff = true },
+	{ key = "guildRepair", short = "guild bank pays", label = "Guild funds first", desc = "Under Auto repair. Repair with guild bank funds when that repair is available. If it isn't, Repair all uses your own gold. If the guild can't cover the bill, your gold is left alone", defaultOff = true },
 	{ key = "sellJunk", short = "grays sold for you", label = "Sell junk at vendors", desc = "When you talk to a vendor, every gray item, and anything you marked as junk (drop it on the Junk bar that shows at the top of your bags while you hold an item), that's worth something is sold for you (never Perma items), and chat says how much you got. The last 12 can be bought back from the vendor" },
 	{ key = "scrap", short ="what to delete", label = "Scrap list (bags full)", desc = "The 3 cheapest items to throw away when your bags are full" },
 	{ key = "vendor", short = "sell or auction tips", label = "Vendor / auction advice", desc = "Vendor it / Auction it / Keep in tooltips, merchant and AH panels", needs = "AHledger" },
@@ -1919,7 +1924,7 @@ local CATEGORIES = {
 			{ "radial", children = {}, choosers = { "radialUse" }, button = { label = "Set up", click = function() if ns.Radial then ns.Radial.ToggleEditor() end end } },
 		} },
 		{ "Hunter", { "ammo", "petCare", "autoTrack" } },
-		{ "Groups", { "lfg", "guildRoster", "markerWheel", "pullLight" } },
+		{ "Groups", { "lfg", "guildRoster", "markerWheel", "pullLight", "rollMove" } },
 	},
 	{
 		{ "Questing & leveling", {
@@ -1930,7 +1935,9 @@ local CATEGORIES = {
 			"rares",
 		} },
 		{ "Bags & vendors", {
-			{ "bagWindow", children = {}, choosers = { "bagStacks", "bankStacks" } },
+			{ "bagWindow", children = { "bagOrder" }, choosers = { "bagStacks", "bankStacks" } },
+			"itemCounts",
+			{ "autoRepair", children = { "guildRepair" } },
 			"sellJunk", "scrap", "vendor", "recipes",
 		} },
 		{ "Travel & gathering", {
@@ -2690,6 +2697,7 @@ ns.ZydeCommands = {
 	{ cmd = "/zyde lightreset", about = "Put the Pull Traffic Light back in its first place." },
 	{ cmd = "/zyde healer <name>", paste = "/zyde healer ", about = "The healer the Pull Traffic Light watches. No name: back to role, then a guess by class." },
 	{ cmd = "/zyde sealdebug", about = "Paladins: why the Seal of Righteousness tile is or isn't showing." },
+	{ cmd = "/zyde rolls", about = "Show a box to drag where loot rolls open (Move loot rolls on)." },
 	{ cmd = "/zyde minimapreset", about = "Put the minimap back in the top-right corner." },
 	{ cmd = "/zyde minimapdebug", about = "Where the minimap and its cluster are, and the saved spot." },
 	{ cmd = "/zyde tentdebug", about = "What the tent reminder sees: nearby tents, a tent in your bags, Leatherworking, rested XP." },
@@ -2897,6 +2905,8 @@ SlashCmdList.ZYDEFOREVER = function(msg)
 		if ns.PullLight then ns.PullLight.SetHealer(msg:match("^healer%s+(.-)%s*$")) end
 	elseif msg == "sealdebug" then
 		if ns.SealDebug then ns.SealDebug() else print("|cff66ccffZyde_Forever|r: the seal tile is for paladins") end
+	elseif msg == "rolls" then
+		if ns.RollMover then ns.RollMover() end
 	elseif msg == "minimapreset" then
 		if ns.MinimapReset then ns.MinimapReset() end
 	elseif msg == "minimapdebug" then
