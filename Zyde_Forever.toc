@@ -101,3 +101,4 @@ LevelPlanner\Auto.lua
 LevelPlanner\Why.lua
 
 ItemCounts.lua
+FarmTracker.lua
