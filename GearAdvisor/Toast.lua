@@ -159,11 +159,37 @@ function Toast.show(link, r)
 	if PlaySound and SOUNDKIT and SOUNDKIT.UI_EPICLOOT_TOAST then pcall(PlaySound, SOUNDKIT.UI_EPICLOOT_TOAST) end
 end
 
+-- The bag and slot of a copy of this item in your bags, or nil.
+local function bagCopy(link)
+	for _, info in ipairs(zyde.Bags.items()) do
+		if info.hyperlink == link and info.bag and info.slot then return info.bag, info.slot end
+	end
+end
+
 local function doEquip()
 	if not current then return end
-	-- EquipItemByName with the slot the score picked (the right ring or trinket slot).
-	local ok = pcall(equipByName, current.link, current.slot)
-	if not ok then pcall(equipByName, current.link) end
+	local link = current.link
+	-- Equip the copy in your bags, into the slot the score picked (the right ring or trinket slot).
+	-- Going by bag slot matters when you already wear an identical copy: equipping by name could
+	-- pick up the worn one and just swap your rings around.
+	local bag, slot = bagCopy(link)
+	local pickup = C_Container and C_Container.PickupContainerItem or PickupContainerItem
+	local done = false
+	if bag and current.slot and pickup and EquipCursorItem then
+		if ClearCursor then ClearCursor() end
+		if pcall(pickup, bag, slot) and CursorHasItem and CursorHasItem() then
+			done = pcall(EquipCursorItem, current.slot)
+			-- Don't clear the cursor after a successful call: a Bind on Equip item stays on it while
+			-- the game's "this will bind it to you" dialog is up, and clearing it cancels the equip.
+			if not done and ClearCursor then ClearCursor() end
+		end
+	end
+	if not done then
+		local ok = pcall(equipByName, link, current.slot)
+		if not ok then pcall(equipByName, link) end
+	end
+	-- Another identical copy may still be in your bags: let it be scored (and offered) again.
+	offered[link] = nil
 	Toast.hide()
 end
 
@@ -270,11 +296,17 @@ events:SetScript("OnEvent", function(_, event)
 	end
 	if event == "PLAYER_EQUIPMENT_CHANGED" and current then
 		-- You equipped it some other way: the popup has done its job.
-		local still = false
-		for _, info in ipairs(zyde.Bags.items()) do
-			if info.hyperlink == current.link then still = true break end
+		-- (An identical copy can still be in your bags, so check it's still an upgrade too.)
+		local link = current.link
+		local still = bagCopy(link) ~= nil
+		if still then
+			local ok, r = pcall(ns.Score.compare, link)
+			still = not (ok and r and r.kind ~= "upgrade" and r.kind ~= "loading")
 		end
-		if not still then Toast.hide() end
+		if not still then
+			offered[link] = nil   -- (a remaining copy gets scored again)
+			Toast.hide()
+		end
 	end
 	scanSoon()
 end)

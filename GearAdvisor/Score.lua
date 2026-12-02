@@ -270,9 +270,21 @@ function Score.compare(link, ctx)
 	local slots = Score.SLOTS_BY_LOC[info.equipLoc]
 	if not slots then return { kind = "not gear", info = info, notes = {} } end
 
+	-- Already worn? An identical copy (same link) can also sit in your bags, e.g. a second ring:
+	-- then that copy is scored against your other slot(s), unless the item is Unique.
+	local wornIn
 	for _, slot in ipairs(slots) do
 		local e = ctx.equipped[slot]
-		if e and e.link == info.link then return { kind = "equipped", info = info, slot = slot, notes = {} } end
+		if e and e.link == info.link then wornIn = slot break end
+	end
+	if wornIn then
+		local copyInBags = false
+		if #slots > 1 and not info.unique and zyde.Bags then
+			for _, b in ipairs(zyde.Bags.items()) do
+				if b.hyperlink == info.link then copyInBags = true break end
+			end
+		end
+		if not copyInBags then return { kind = "equipped", info = info, slot = wornIn, notes = {} } end
 	end
 
 	local ok, extra, laterWhy = Score.usable(info, ctx)
@@ -280,9 +292,12 @@ function Score.compare(link, ctx)
 
 	local best
 	for _, slot in ipairs(slots) do
-		local r = swap(info, slot, ctx)
-		if not best or r.delta > best.delta then best = r end
+		if slot ~= wornIn then
+			local r = swap(info, slot, ctx)
+			if not best or r.delta > best.delta then best = r end
+		end
 	end
+	if not best then return { kind = "equipped", info = info, slot = wornIn, notes = {} } end
 	best.info = info
 	if best.kind ~= "n/a" then
 		best.pct = best.delta / math.max(ctx.kitScore or 0, 1) * 100

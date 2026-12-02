@@ -145,6 +145,12 @@ local function readTooltip(info, lines)
 			if v and v > 0 and v < 10 then info.speed = v end
 		end
 		if l then
+			-- "Unique" / "Unique-Equipped": you can't wear two.
+			if (type(ITEM_UNIQUE) == "string" and l == ITEM_UNIQUE)
+				or (type(ITEM_UNIQUE_EQUIPPABLE) == "string" and l:sub(1, #ITEM_UNIQUE_EQUIPPABLE) == ITEM_UNIQUE_EQUIPPABLE)
+				or l:match("^Unique") then
+				info.unique = true
+			end
 			if not s.DPS then
 				local v = number(l:match("%(([%d%.,]+) damage per second%)"))
 				if v then s.DPS = v end
