@@ -149,6 +149,7 @@ function refresh()
 		pins[i].note = nil
 		pins[i]:Hide()
 	end
+	if ns.MapShareRefresh then ns.MapShareRefresh() end
 end
 
 ---------------------------------------------------------------------------

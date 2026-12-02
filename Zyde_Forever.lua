@@ -219,6 +219,7 @@ local FEATURES = {
 	{ key = "minimap", short = "zone and local time", label = "Minimap", desc = "A few looks for the minimap: Round, Gilded, or Square. Shift-drag the map to move it (/zyde minimapreset puts it back). The zone name sits under it, with your local time below. Off while SexyMap is loaded", conflict = "SexyMap" },
 	{ key = "mapSkin", short = "the map in Zyde's look", label = "World map look", desc = "The world map in Zyde's look: a flat dark frame with a gold title and square buttons, flat tabs along the top (purple for the map you're on), and a dark quest list with flat headings. The map, its icons and pins are unchanged. Off until you tick it", defaultOff = true, reload = true },
 	{ key = "mapNotes", short = "alt-click to mark", label = "Map markers", desc = "Your own named markers on the world map, kept between sessions. Alt-click the map to drop one and name it, alt-click a marker to remove it, right-click to rename it" },
+	{ key = "mapShare", short = "markers from the guild", label = "Guild markers", desc = "Every 15 minutes your map markers go out on the guild addon channel, the same one check-in uses. Other people's markers are added to your map. Off: their markers are not added. On until you untick it" },
 	{ key = "flightTimer", short = "time left on flights", label = "Flight timer", desc = "On a flight: a panel near the middle of the screen with where you're going, the time left and a progress bar (drag it to move it). Flight map tooltips show each flight's time. Uses the published times of about 900 Classic flights, and remembers your own" },
 	{ key = "flight", short = "skip flight chat", label = "Flight master shortcut", desc = "Flight masters open the map directly (hold Shift to talk)" },
 	{ key = "tracking", short = "re-enable after death", label = "Keep tracking after death", desc = "Turns Find Minerals, Find Herbs... back on after you die" },
@@ -1942,7 +1943,7 @@ local CATEGORIES = {
 			"sellJunk", "scrap", "vendor", "recipes",
 		} },
 		{ "Travel & gathering", {
-			"mapNotes", "flight", "flightTimer", "tracking", "fishing",
+			"mapNotes", "mapShare", "flight", "flightTimer", "tracking", "fishing",
 			{ "mounts", children = {}, button = { label = "Choose", click = function() if ns.Mounts then ns.Mounts.Toggle() end end } },
 		} },
 	},
