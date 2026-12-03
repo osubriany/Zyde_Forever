@@ -1147,6 +1147,9 @@ function View:Button(i)
 			end
 			local aimingNow = button == "LeftButton" and SpellCanTargetItem and SpellCanTargetItem()
 			if aimingNow and InCombatLockdown() then return end
+			-- Farm tracker. The wheel being open, or Ctrl, adds this item.
+			-- No new file-level local: the handler lives in FarmTracker.lua.
+			if button == "LeftButton" and ns.FarmWatchClick and ns.FarmWatchClick(self) then return end
 			return origClick(self, button, ...)
 		end)
 	end
@@ -1961,7 +1964,7 @@ function View:Layout()
 		local ordering = bagOrderOn() and (self.stackKey == "bags" or self.stackKey == "bank")
 		-- Sorted view: hide it when a click would free no slots.
 		-- Bag order does not sort by itself, so the button stays. A click
-		-- still packs into category order even when that frees nothing.
+		-- packs Important, then Useful, then Keep, then category order.
 		if n > 0 then rb:SetText("Restack +" .. n) rb:Show()
 		elseif ordering then rb:SetText("Restack") rb:Show()
 		else rb:Hide() end
@@ -2144,7 +2147,7 @@ function View:Layout()
 	for i = labelUsed + 1, #self.labels do self.labels[i]:Hide() end
 	for i = headUsed + 1, #self.heads do self.heads[i]:Hide() end
 	content:SetHeight(math.max(10, y))
-	self.win:SetHeight(y + self:ContentTop() + 2 + 34 + PAD)
+	self.win:SetHeight(y + self:ContentTop() + 2 + (self.win.foot or 34) + PAD)
 	refreshAltCovers()
 	refreshUses()
 end
@@ -2179,7 +2182,7 @@ function View:SyncDropSlot()
 	local y = self.baseY or 0
 	if show then y = y + HEAD_H + S end
 	self.win.content:SetHeight(math.max(10, y))
-	self.win:SetHeight(y + self:ContentTop() + 2 + 34 + PAD)
+	self.win:SetHeight(y + self:ContentTop() + 2 + (self.win.foot or 34) + PAD)
 	if not InCombatLockdown() then refreshUses() end
 end
 
@@ -2363,17 +2366,39 @@ local function newView(o)
 
 	win.money = win:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
 	win.money:SetPoint("BOTTOMRIGHT", -PAD, 12)
-	-- Bottom-left buttons, left to right; a hidden one leaves no gap.
+	-- Two rows when more than one button is showing. The lower row stops
+	-- before the gold, so the coins stay in the bottom-right corner.
 	win.buttons = {}
+	win.foot = 34
 	function win.Flow()
-		local x = PAD
+		local shown = {}
 		for _, b in ipairs(win.buttons) do
-			if b:IsShown() then
+			if b:IsShown() then shown[#shown + 1] = b end
+		end
+		local n = #shown
+		local gap, rowH = 4, 24
+		local goldW = win.money:GetStringWidth() or 0
+		if ns.isSecret(goldW) or type(goldW) ~= "number" or goldW < 70 then goldW = 120 end
+		local right = PAD + INNER_W
+		local lowRight = right - goldW - 8
+		local rows = (n > 1) and 2 or 1
+		local split = (rows == 2) and math.ceil(n / 2) or n
+		local function place(i0, i1, y, maxX)
+			local x = PAD
+			for i = i0, i1 do
+				local b = shown[i]
 				b:ClearAllPoints()
-				b:SetPoint("BOTTOMLEFT", x, 8)
-				x = x + b:GetWidth() + 4
+				b:SetPoint("BOTTOMLEFT", math.min(x, math.max(PAD, maxX - (b:GetWidth() or 0))), y)
+				x = x + (b:GetWidth() or 0) + gap
 			end
 		end
+		if rows == 2 then
+			place(1, split, 8 + rowH, right)
+			if split < n then place(split + 1, n, 8, lowRight) end
+		elseif n == 1 then
+			place(1, 1, 8, lowRight)
+		end
+		win.foot = (rows == 2) and 56 or 34
 	end
 	function win.AddButton(text, w, tipTitle, tipText, onClick)
 		local b = smallButton(win, text, w, tipTitle, tipText)
@@ -2571,10 +2596,10 @@ function specialMoves(bags)
 	return n
 end
 
--- Bag order Restack. Same category order as the sorted bag view. Only an item
--- the reagent bag will accept goes there, and only while it has room. Everything
--- else packs from the backpack forward, so empty slots are the last slots and a
--- later bag can be empty.
+-- Bag order Restack. Important, then Useful, then Keep, then the same category
+-- order as the sorted bag view. Only an item the reagent bag will accept goes
+-- there, and only while it has room. Everything else packs from the backpack
+-- forward, so empty slots are the last slots and a later bag can be empty.
 local function orderMove(bags, refused)
 	refused = refused or {}
 	local fam = bagFamilies(bags)
@@ -2610,30 +2635,53 @@ local function orderMove(bags, refused)
 			end
 		end
 	end
-	local groups = {}
-	for _, sec in ipairs(SECTIONS) do groups[sec] = {} end
-	for _, it in ipairs(items) do
-		local sec, group = categorize(it.info)
-		if sec == "Gear" and (group == "Weapons" or group == "Armor") then
-			local c = scan(it.bag, it.slot, it.info)
-			if c and c.upgrade ~= nil and not c.red then sec = "Upgrades" end
+	-- mark false is every item. A number is that mark (3 Important, 2 Useful,
+	-- 1 Keep). nil is unmarked, which keeps the old category order.
+	local function inTier(it, mark)
+		if mark == false then return true end
+		local m = ns.BagMark(it.id)
+		if mark == nil then return m == nil end
+		return m == mark
+	end
+	local function appendTier(ordered, mark)
+		local groups = {}
+		for _, sec in ipairs(SECTIONS) do groups[sec] = {} end
+		local any = false
+		for _, it in ipairs(items) do
+			if inTier(it, mark) then
+				any = true
+				local sec, group = categorize(it.info)
+				if sec == "Gear" and (group == "Weapons" or group == "Armor") then
+					local c = scan(it.bag, it.slot, it.info)
+					if c and c.upgrade ~= nil and not c.red then sec = "Upgrades" end
+				end
+				groups[sec][group] = groups[sec][group] or {}
+				table.insert(groups[sec][group], it)
+			end
 		end
-		groups[sec][group] = groups[sec][group] or {}
-		table.insert(groups[sec][group], it)
+		if not any then return end
+		for _, sec in ipairs(SECTIONS) do
+			for _, list in pairs(groups[sec]) do
+				table.sort(list, function(a, b)
+					if a.q ~= b.q then return a.q > b.q end
+					if a.name ~= b.name then return a.name < b.name end
+					if a.id ~= b.id then return a.id < b.id end
+					return a.n > b.n
+				end)
+			end
+			for _, g in ipairs(groupOrder(sec, groups[sec])) do
+				for _, it in ipairs(groups[sec][g]) do ordered[#ordered + 1] = it end
+			end
+		end
 	end
 	local ordered = {}
-	for _, sec in ipairs(SECTIONS) do
-		for _, list in pairs(groups[sec]) do
-			table.sort(list, function(a, b)
-				if a.q ~= b.q then return a.q > b.q end
-				if a.name ~= b.name then return a.name < b.name end
-				if a.id ~= b.id then return a.id < b.id end
-				return a.n > b.n
-			end)
-		end
-		for _, g in ipairs(groupOrder(sec, groups[sec])) do
-			for _, it in ipairs(groups[sec][g]) do ordered[#ordered + 1] = it end
-		end
+	if bagOrderOn() then
+		appendTier(ordered, 3)
+		appendTier(ordered, 2)
+		appendTier(ordered, 1)
+		appendTier(ordered, nil)
+	else
+		appendTier(ordered, false)
 	end
 	local reagentItems, normalItems, room = {}, {}, #reagentSlots
 	for _, it in ipairs(ordered) do

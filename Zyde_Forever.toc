@@ -10,6 +10,7 @@
 ## X-Website: https://github.com/osubriany/Zyde_Forever
 
 Zyde_Forever.lua
+ChatArrows.lua
 Presence.lua
 Gear.lua
 XP.lua
@@ -38,6 +39,7 @@ Radial.lua
 Mounts.lua
 BagWindow.lua
 MapNotes.lua
+MapShare.lua
 MapSkin.lua
 MinimapButtons.lua
 MinimapLook.lua
@@ -101,3 +103,4 @@ LevelPlanner\Auto.lua
 LevelPlanner\Why.lua
 
 ItemCounts.lua
+FarmTracker.lua
