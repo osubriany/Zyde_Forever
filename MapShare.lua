@@ -1,8 +1,8 @@
 -- Guild map markers. Every 15 minutes your own map markers go out on the
 -- addon guild channel, the same one check-in uses (prefix ZydeF, GUILD).
 -- Other copies add them to the map. The Guild markers checkbox, on until
--- unticked, is the receive switch: off means an incoming snapshot is ignored
--- and the pins already drawn from other people are hidden.
+-- unticked, is the switch both ways: off sends none of your markers, ignores
+-- incoming snapshots, and hides the pins already drawn from other people.
 --
 -- Messages start with "m1", so check-in's "v1" reader leaves them alone.
 -- The channel takes 255 characters, so a big set is split into parts.
@@ -128,6 +128,7 @@ end
 -- The login send and the 15 minute timer land here. A second call with the
 -- same markers before the timer is due does not go out.
 local function publish()
+	if not shareOn() then return end
 	if not (IsInGuild and IsInGuild()) then return end
 	local now = GetTime() or 0
 	local body = encode()
@@ -289,6 +290,12 @@ end
 
 if ns.OnFeatureChanged then
 	ns.OnFeatureChanged(function(key)
-		if key == "mapShare" then refresh() end
+		if key == "mapShare" then
+			refresh()
+			if shareOn() then
+				lastBody = nil
+				publish()
+			end
+		end
 	end)
 end

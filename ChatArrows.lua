@@ -8,9 +8,15 @@
 -- so they do not also turn the character. The name list turns the switch back
 -- on when it closes, so it is put back each time the box is shown or focused.
 
+local _, ns = ...
+
+-- Option "chatArrows" (on until unticked). Off puts the game's own setting
+-- back: the arrows turn you even while the box is open.
+local function on() return not ns.F or ns.F("chatArrows") end
+
 local function apply(edit)
 	if edit and edit.SetAltArrowKeyMode then
-		edit:SetAltArrowKeyMode(false)
+		edit:SetAltArrowKeyMode(not on())
 	end
 end
 
@@ -57,3 +63,9 @@ driver:RegisterEvent("PLAYER_LOGIN")
 driver:RegisterEvent("ADDON_LOADED")
 driver:SetScript("OnEvent", armAll)
 armAll()
+
+if ns.OnFeatureChanged then
+	ns.OnFeatureChanged(function(key)
+		if key == "chatArrows" then armAll() end
+	end)
+end

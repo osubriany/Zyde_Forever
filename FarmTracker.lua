@@ -424,11 +424,28 @@ ev:RegisterEvent("BAG_UPDATE_DELAYED")
 ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 ev:RegisterEvent("BANKFRAME_OPENED")
 ev:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
+-- ItemCounts saves the bag and bank counts 0.3 s after a change, and the
+-- window reads those saved counts. Redraw after that, once per burst.
+local waiting = false
+local function repaintSoon()
+	if waiting then return end
+	waiting = true
+	C_Timer.After(0.5, function()
+		waiting = false
+		if win:IsShown() then paintWin() end
+		if list:IsShown() then fillList() end
+	end)
+end
+
 ev:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then
 		if on() then showTracker() end
 		return
 	end
-	if win:IsShown() then paintWin() end
-	if list:IsShown() then fillList() end
+	if event == "GET_ITEM_INFO_RECEIVED" then
+		if win:IsShown() then paintWin() end
+		if list:IsShown() then fillList() end
+		return
+	end
+	repaintSoon()
 end)
