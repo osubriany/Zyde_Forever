@@ -206,6 +206,7 @@ LevelPlannerConfig = {
 	-- Areas --------------------------------------------------------------------------
 	clusterRadius = 120,        -- yards: spawns this close count as one objective area
 	maxAreasPerObjective = 4,
+	dropRateSpread = 1.5,       -- a drop whose mobs drop it at rates this far apart (best / worst): areas are chosen and priced by each mob's own rate
 	areaLevelAbovePenalty = 0.2, -- mob areas: each level the mobs are above you counts this much against the area
 	areaLevelBelowPenalty = 0.04, -- ...and each level below (less XP; grey mobs count very little)
 	hereAreaYards = 200,        -- spawns this close to you: the camp you're in is always one of the areas

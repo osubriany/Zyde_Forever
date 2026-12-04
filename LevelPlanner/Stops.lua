@@ -98,23 +98,28 @@ local function clusterAreas(points, here, byLevel, maxAreas)
 		if lvlOf[npc] == nil then lvlOf[npc] = ns.Estimate.NpcLevel(npc) or false end
 		return lvlOf[npc] or nil
 	end
-	-- the area around point i: how many spawns, their average level
+	-- spawns that carry their mob's drop rate (Stops: droppers with clearly different rates)
+	local rated = false
+	for _, p in ipairs(pts) do if p.rate then rated = true break end end
+	-- the area around point i: how many spawns, their average level, and (rated) the items they
+	-- give per kill summed, and the area's average rate
 	local function around(i, used)
 		local a = pts[i]
-		local n, lsum, ln = 0, 0, 0
+		local n, lsum, ln, wsum = 0, 0, 0, 0
 		for j, b in ipairs(pts) do
 			if not used[j] and a.inst == b.inst then
 				local dx, dy = a.wx - b.wx, a.wy - b.wy
 				if dx * dx + dy * dy <= r2 then
 					n = n + 1
+					wsum = wsum + (b.rate or 0)
 					local l = levelOf(b.npc)
 					if l then lsum, ln = lsum + l, ln + 1 end
 				end
 			end
 		end
-		return n, ln > 0 and lsum / ln or nil
+		return n, ln > 0 and lsum / ln or nil, rated and wsum or nil
 	end
-	local function take(i, n, level, used)
+	local function take(i, n, level, used, wsum)
 		local centre = pts[i]
 		for j, b in ipairs(pts) do
 			if not used[j] and centre.inst == b.inst then
@@ -125,6 +130,7 @@ local function clusterAreas(points, here, byLevel, maxAreas)
 		local area = {}
 		for k, v in pairs(centre) do area[k] = v end
 		area.count, area.level = n, level
+		area.rate = wsum and n > 0 and wsum / n or nil -- (the area's average drop rate)
 		return area
 	end
 	local used, areas = {}, {}
@@ -137,22 +143,24 @@ local function clusterAreas(points, here, byLevel, maxAreas)
 			if d and (not bestD or d < bestD) then bestI, bestD = i, d end
 		end
 		if bestI and bestD <= (cfg.hereAreaYards or cfg.sameCampYards or 200) then
-			local n, level = around(bestI, used)
-			areas[1] = take(bestI, n, level, used)
+			local n, level, w = around(bestI, used)
+			areas[1] = take(bestI, n, level, used, w)
 		end
 	end
 
 	for _ = #areas + 1, maxAreas or (cfg.maxAreasPerObjective or 4) do
-		local best, bestScore, bestN, bestLevel = nil, 0, 0, nil
+		local best, bestScore, bestN, bestLevel, bestW = nil, 0, 0, nil, nil
 		for i in ipairs(pts) do
 			if not used[i] then
-				local n, level = around(i, used)
-				local score = byLevel and n * levelSuit(level) or n
-				if score > bestScore then best, bestScore, bestN, bestLevel = i, score, n, level end
+				local n, level, w = around(i, used)
+				-- (rated: the items its kills give, not the head count)
+				local size = w or n
+				local score = byLevel and size * levelSuit(level) or size
+				if score > bestScore then best, bestScore, bestN, bestLevel, bestW = i, score, n, level, w end
 			end
 		end
 		if not best then break end
-		areas[#areas + 1] = take(best, bestN, bestLevel, used)
+		areas[#areas + 1] = take(best, bestN, bestLevel, used, bestW)
 	end
 	return areas
 end
@@ -160,16 +168,20 @@ end
 -- Per-area cost of a kill / collect objective: its mobs' level against the level the objective was
 -- timed at (ref). area.workFactor scales the stop's work there (killing part only, not the
 -- overhead), area.xpFactor its kill XP. Planner.lua uses both.
+-- A drop whose mobs drop it at different rates (stop.dropRate set, area.rate per area): an area
+-- whose mobs drop it half as often needs twice the kills - twice the time, twice the kill XP.
 local function priceAreas(stop, ref, rank, mobName, killWork)
 	local E = ns.Estimate
 	if not ref or not killWork or killWork <= 0 then return end
 	local refKill, refXp = E.KillSecondsDefault(ref, rank), E.MobXP(ref, rank)
 	local overhead = ns.cfg.objectiveOverheadSeconds or 45
 	for _, a in ipairs(stop.points) do
-		if a.level and math.abs(a.level - ref) >= 0.5 then
-			local k = E.KillSecondsDefault(a.level, rank) / math.max(1, refKill)
-			a.workFactor = (killWork * k + overhead) / (killWork + overhead)
-			a.xpFactor = refXp > 0 and E.MobXP(a.level, rank) / refXp or 1
+		local byLevel = a.level and math.abs(a.level - ref) >= 0.5
+		local kRate = (stop.dropRate and a.rate and a.rate > 0) and stop.dropRate / a.rate or 1
+		if byLevel or math.abs(kRate - 1) > 0.05 then
+			local k = byLevel and E.KillSecondsDefault(a.level, rank) / math.max(1, refKill) or 1
+			a.workFactor = (killWork * k * kRate + overhead) / (killWork + overhead)
+			a.xpFactor = (byLevel and refXp > 0 and E.MobXP(a.level, rank) / refXp or 1) * kRate
 		end
 	end
 end
@@ -409,10 +421,12 @@ local function objectiveStop(quest, od, remaining)
 			-- out when normal mobs drop it too: you farm the normal mobs, and a rare's low drop rate
 			-- (Satyr Horns: rares ~5-11% next to ~42%) would make the quest look far slower than it is.
 			local hostile, normal, rateSum, rateN, normSum, normN = {}, {}, 0, 0, 0, 0
+			local rateOf = {} -- (each dropper's own rate: spawn areas are weighed by it, below)
 			for _, npcId in ipairs(npcs) do
 				if not QS.IsFriendly(npcId) or QS.Npc(npcId, "friendlyToFaction") == nil then
 					hostile[#hostile + 1] = npcId
 					local r = QS.DropRate(od.Id, npcId)
+					rateOf[npcId] = r
 					local rk = QS.Npc(npcId, "rank")
 					local isNormal = not (rk == 1 or rk == 2 or rk == 3 or rk == 4)
 					if isNormal then normal[#normal + 1] = npcId end
@@ -432,6 +446,18 @@ local function objectiveStop(quest, od, remaining)
 			local rank = QS.Npc(hostile[1], "rank")
 			if (rank == 1 or rank == 2 or rank == 3) and not ns.AllowElite(lvl, rank) then return nil, "elite mobs (held back)" end
 			points = npcPoints(hostile, false)
+			-- droppers with clearly different rates (Acidic Venom Sac: Darkfang spiders 25%, Darkmist
+			-- ones 1-10%): each spawn carries its mob's rate, so areas are chosen and priced by the
+			-- items they really give, not by the spider count (clusterAreas, below)
+			local lo, hi = nil, nil
+			for _, id in ipairs(hostile) do
+				local r = rateOf[id]
+				if r then lo, hi = math.min(lo or r, r), math.max(hi or r, r) end
+			end
+			if lo and hi >= lo * (cfg.dropRateSpread or 1.5) then
+				for _, p in ipairs(points) do p.rate = rateOf[p.npc] or rate end
+				stop.dropRate = rate
+			end
 			stop.mobs = {}
 			for _, id in ipairs(hostile) do stop.mobs[id] = true end
 			-- what drops it, for the step list ("from Bloodscalp Mystic"): the names, two at most
@@ -519,10 +545,21 @@ local function objectiveStop(quest, od, remaining)
 		local bestA, bestS
 		for _, a in ipairs(stop.points) do
 			local s = a.level and levelSuit(a.level) * math.min(1, (a.count or 1) / 4)
+			-- (rated drops: an area whose mobs drop it more often is worth more)
+			if s and stop.dropRate and a.rate then s = s * a.rate / stop.dropRate end
 			if s and (not bestS or s > bestS) then bestA, bestS = a, s end
 		end
 		local E = ns.Estimate
-		if bestA and math.abs(bestA.level - stop.refLevel) >= 0.5 then
+		-- the drop rate of that area, not the average over every mob that drops it
+		if bestA and stop.dropRate and bestA.rate and bestA.rate > 0 and math.abs(bestA.rate / stop.dropRate - 1) > 0.05 then
+			local k = stop.dropRate / bestA.rate
+			stop.work, stop.mobXp = stop.work * k, (stop.mobXp or 0) * k
+			stop.dropRate = bestA.rate
+			if stop.need and stop.label then
+				stop.label = stop.label:gsub("~%d+ kills", "~" .. math.ceil(stop.need / math.max(bestA.rate, 0.05)) .. " kills")
+			end
+		end
+		if bestA and bestA.level and math.abs(bestA.level - stop.refLevel) >= 0.5 then
 			local k = E.KillSecondsDefault(bestA.level, stop.refRank) / math.max(1, E.KillSecondsDefault(stop.refLevel, stop.refRank))
 			local rx = E.MobXP(stop.refLevel, stop.refRank)
 			stop.work = stop.work * k
