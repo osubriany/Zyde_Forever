@@ -158,6 +158,29 @@ end
 local BUTTONS = { "ChatFrameMenuButton", "ChatFrameChannelButton", "FriendsMicroButton", "QuickJoinToastButton",
 	"ChatFrameToggleVoiceDeafenButton", "ChatFrameToggleVoiceMuteButton", "TextToSpeechButton" }
 
+-- The game keeps a chat window about 35 px from the left edge (room for the
+-- button column) and a strip below it (room for the input box). Both are
+-- gone with the skin, so the window may go right to the edge: only the
+-- flat panel (4 px) and the tab row on top are kept on screen.
+local CLAMP = { -4, 4, 28, -4 }
+local function clamp(cf)
+	if not cf.SetClampRectInsets then return end
+	cf.zydeClamping = true
+	cf:SetClampRectInsets(CLAMP[1], CLAMP[2], CLAMP[3], CLAMP[4])
+	cf.zydeClamping = false
+end
+
+-- The input box sits over the tab row while you type (the tabs aren't
+-- needed then), instead of under the window, so nothing hangs below it.
+local function placeEditBox(cf, eb)
+	eb.zydePlacing = true
+	eb:ClearAllPoints()
+	eb:SetPoint("BOTTOMLEFT", cf, "TOPLEFT", -4, 3)
+	eb:SetPoint("BOTTOMRIGHT", cf, "TOPRIGHT", 4, 3)
+	eb:SetHeight(26)
+	eb.zydePlacing = false
+end
+
 local function skinFrame(cf)
 	if not cf or cf.zydeSkinned then return end
 	cf.zydeSkinned = true
@@ -182,7 +205,17 @@ local function skinFrame(cf)
 		p:SetPoint("TOPLEFT", 2, -2)
 		p:SetPoint("BOTTOMRIGHT", -2, 2)
 		eb.zydePanel = p
+		eb:SetFrameStrata("DIALOG")
+		placeEditBox(cf, eb)
+		-- The game re-anchors it now and then (chat style changes, docking).
+		hooksecurefunc(eb, "SetPoint", function(self)
+			if not self.zydePlacing then placeEditBox(cf, self) end
+		end)
 	end
+	clamp(cf)
+	hooksecurefunc(cf, "SetClampRectInsets", function(self)
+		if not self.zydeClamping then clamp(self) end
+	end)
 	skinTab(cf)
 end
 
