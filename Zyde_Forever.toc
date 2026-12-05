@@ -29,6 +29,7 @@ ThreatBox.lua
 LooseMobs.lua
 PullLight.lua
 PetCare.lua
+FeedPicker.lua
 Reminders.lua
 Rotation.lua
 FlightTimesData.lua

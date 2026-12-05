@@ -138,17 +138,18 @@ local function foodTier(itemLevel, petLevel)
 	return nil
 end
 
-local food -- { bag, slot, id, link, count } or nil
+local food -- { bag, slot, id, link, count, tier, good } or nil
+local foods = {} -- every food it should eat, best first (the feed picker lists these)
 
 local function pickFood()
 	food = nil
+	foods = {}
 	if not on() or not UnitExists("pet") then return end
 	-- No diet from the game (Forever has no GetPetFoodTypes): try any food
 	-- and let the game's "doesn't like that" answers teach us.
 	local diets = dietSet()
 	local family, L = petFamily(), learned()
 	local petLevel = plain(UnitLevel("pet")) or UnitLevel("player")
-	local best, bestScore
 	for _, info in ipairs(ns.Bags.items()) do
 		local bag, slot, id = info.bag, info.slot, info.itemID
 		local key = family .. "/" .. id
@@ -164,15 +165,22 @@ local function pickFood()
 					-- Best help first, then the cheapest, then the smallest stack.
 					-- Food it ate before beats a guess.
 					local score = tier * 1e9 + (L.good[key] and 5e8 or 0) - (sellPrice or 0) * 1000 - math.min(count, 999)
-					if not bestScore or score > bestScore then
-						best, bestScore = { bag = bag, slot = slot, id = id, link = info.hyperlink, count = count }, score
-					end
+					foods[#foods + 1] = { bag = bag, slot = slot, id = id, link = info.hyperlink, count = count,
+						tier = tier, good = L.good[key] and true or false, score = score }
 				end
 			end
 		end
 	end
-	food = best
+	table.sort(foods, function(a, b)
+		if a.score ~= b.score then return a.score > b.score end
+		if a.bag ~= b.bag then return a.bag < b.bag end
+		return a.slot < b.slot
+	end)
+	food = foods[1]
 end
+
+-- For the feed picker (FeedPicker.lua).
+function ns.PetFoods() return foods end
 
 ---------------------------------------------------------------------------
 -- Secure buttons (keybinds)
@@ -233,6 +241,12 @@ end
 feedButton:HookScript("PreClick", function()
 	if food then tried = { key = petFamily() .. "/" .. food.id, id = food.id, at = GetTime() } end
 end)
+
+-- The feed picker fed this one: learn from the game's answer the same way.
+function ns.PetFoodTried(id)
+	if id then tried = { key = petFamily() .. "/" .. id, id = id, at = GetTime() } end
+end
+ns.PetFoodRefresh = function() pickFood() end
 
 local function refresh()
 	if UnitExists("pet") then
