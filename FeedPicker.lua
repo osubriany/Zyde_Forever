@@ -1,7 +1,8 @@
 -- Feed pet picker. When Feed Pet starts (from the ring, an action bar or a
 -- key) and the game is waiting for you to pick a food, a small window opens
 -- at your mouse: your pet's name and mood, then every food in your bags it
--- should eat, best first. Each line shows the food, how many you have and
+-- should eat, best first: plain food before buff ("well fed") food, then the
+-- cheapest, then what you have the fewest of. Each line shows the food, how many you have and
 -- how much it will help (Full / Less / Little). Click one to feed it.
 -- Right-click, Escape, or cancelling the spell closes it.
 --
@@ -138,6 +139,7 @@ for i = 1, MAX_ROWS do
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
 		pcall(GameTooltip.SetBagItem, GameTooltip, self.food.bag, self.food.slot)
 		if self.food.good then GameTooltip:AddLine("Your pet has eaten this before.", 0.6, 0.9, 0.6) end
+		if self.food.buff then GameTooltip:AddLine("Buff food: listed last, worth keeping for yourself.", 0.55, 0.75, 1, true) end
 		GameTooltip:Show()
 	end)
 	r:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -203,7 +205,15 @@ local function fill()
 			local t = TIER[f.tier] or TIER[1]
 			r.tier:SetText(t[1])
 			r.tier:SetTextColor(t[2], t[3], t[4])
-			r.best:SetText(i == 1 and "BEST" or "")
+			if i == 1 then
+				r.best:SetText("BEST")
+				r.best:SetTextColor(1, 0.84, 0.35)
+			elseif f.buff then
+				r.best:SetText("BUFF FOOD")
+				r.best:SetTextColor(0.55, 0.75, 1)
+			else
+				r.best:SetText("")
+			end
 			r:Show()
 		else
 			r.food = nil

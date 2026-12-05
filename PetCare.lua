@@ -1,6 +1,7 @@
 -- Zyde_Forever: hunter pet care.
 --   * "Feed pet" key: casts Feed Pet on the best food in your bags for your
---     pet - food it eats, not too low level, cheapest first.
+--     pet - food it eats, not too low level: plain food before buff food,
+--     then the cheapest, then what you have the fewest of.
 --   * Reminder icon (out of combat) when your pet is only content or unhappy.
 --   * "Call or revive pet" key: Revive Pet if it died, Call Pet if it's away,
 --     nothing if it's already out. Reminder icon when you have no pet out.
@@ -138,7 +139,31 @@ local function foodTier(itemLevel, petLevel)
 	return nil
 end
 
-local food -- { bag, slot, id, link, count, tier, good } or nil
+-- Food that gives a buff ("well fed": stats for a while) is worth keeping for
+-- yourself, so it goes last. Read once per item from its tooltip.
+local buffCache = {}
+local WELL_FED = "well fed"
+local function givesBuff(id, bag, slot)
+	if buffCache[id] ~= nil then return buffCache[id] end
+	local data = C_TooltipInfo and C_TooltipInfo.GetBagItem and safe(C_TooltipInfo.GetBagItem, bag, slot)
+	if type(data) ~= "table" or type(data.lines) ~= "table" then return false end -- not cached: ask again later
+	local found = false
+	for _, line in ipairs(data.lines) do
+		local t = line.leftText
+		if type(t) == "string" and not isSecret(t) and t:lower():find(WELL_FED, 1, true) then found = true break end
+	end
+	buffCache[id] = found
+	return found
+end
+
+local function bagTotal(id)
+	local get = (C_Item and C_Item.GetItemCount) or GetItemCount
+	local n = get and safe(get, id)
+	if isSecret(n) or type(n) ~= "number" then return nil end
+	return n
+end
+
+local food -- { bag, slot, id, link, count, tier, good, buff, price, total } or nil
 local foods = {} -- every food it should eat, best first (the feed picker lists these)
 
 local function pickFood()
@@ -162,17 +187,28 @@ local function pickFood()
 				local tier = foodTier(itemLevel, petLevel)
 				if tier then
 					local count = tonumber(info.stackCount) or 1
-					-- Best help first, then the cheapest, then the smallest stack.
-					-- Food it ate before beats a guess.
-					local score = tier * 1e9 + (L.good[key] and 5e8 or 0) - (sellPrice or 0) * 1000 - math.min(count, 999)
+					local price = plain(sellPrice)
 					foods[#foods + 1] = { bag = bag, slot = slot, id = id, link = info.hyperlink, count = count,
-						tier = tier, good = L.good[key] and true or false, score = score }
+						tier = tier, good = L.good[key] and true or false,
+						buff = givesBuff(id, bag, slot), price = type(price) == "number" and price or 0,
+						total = bagTotal(id) or count }
 				end
 			end
 		end
 	end
+	-- Best first: plain food (no buff) before buff food, food that still
+	-- helps a fair amount before "little", then the cheapest, then the item
+	-- you have the fewest of (use up odd leftovers), then the smaller stack.
+	-- Better help and food it ate before only break ties after that.
 	table.sort(foods, function(a, b)
-		if a.score ~= b.score then return a.score > b.score end
+		if a.buff ~= b.buff then return not a.buff end
+		local aw, bw = a.tier <= 1, b.tier <= 1
+		if aw ~= bw then return not aw end
+		if a.price ~= b.price then return a.price < b.price end
+		if a.total ~= b.total then return a.total < b.total end
+		if a.count ~= b.count then return a.count < b.count end
+		if a.tier ~= b.tier then return a.tier > b.tier end
+		if a.good ~= b.good then return a.good end
 		if a.bag ~= b.bag then return a.bag < b.bag end
 		return a.slot < b.slot
 	end)
