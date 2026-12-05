@@ -6,6 +6,8 @@
 -- line. Quest items are gold with a "!" and a Quest tag; an item that starts
 -- a quest gets the same "!"; gear that is an upgrade for you gets a green
 -- arrow and its gain. Shift-drag a line to move the stack.
+-- It sits left of your character (the reminder icons are on the right), so
+-- each line reads toward you: the icon is on the right, nearest you.
 --
 -- Fast loot: when a loot window opens, everything is taken at once, so the
 -- window only flashes (or stays, when your bags are full or an item needs a
@@ -59,9 +61,9 @@ local function place()
 	holder:ClearAllPoints()
 	local p = ZydeForeverDB and ZydeForeverDB.lootFeedPos
 	if type(p) == "table" and type(p.x) == "number" and type(p.y) == "number" then
-		holder:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x, p.y)
+		holder:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", p.x, p.y)
 	else
-		holder:SetPoint("LEFT", UIParent, "CENTER", 110, 40)
+		holder:SetPoint("RIGHT", UIParent, "CENTER", -110, 40)
 	end
 end
 
@@ -70,7 +72,7 @@ local spare = {}
 
 local function savePos()
 	holder:StopMovingOrSizing()
-	local x, y = holder:GetLeft(), holder:GetTop()
+	local x, y = holder:GetRight(), holder:GetTop()
 	if isSecret(x) or isSecret(y) or type(x) ~= "number" or type(y) ~= "number" then return end
 	ZydeForeverDB = ZydeForeverDB or {}
 	ZydeForeverDB.lootFeedPos = { x = x, y = y }
@@ -100,31 +102,31 @@ local function newLine()
 		self.hover = false
 	end)
 	l.bg = l:CreateTexture(nil, "BACKGROUND")
-	l.bg:SetPoint("TOPLEFT", 0, -1)
-	l.bg:SetPoint("BOTTOMLEFT", 0, 1)
+	l.bg:SetPoint("TOPRIGHT", 0, -1)
+	l.bg:SetPoint("BOTTOMRIGHT", 0, 1)
 	l.bg:SetWidth(240)
 	l.bg:SetColorTexture(1, 1, 1, 1)
 	if l.bg.SetGradient and CreateColor then
-		l.bg:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, 0.55), CreateColor(0, 0, 0, 0))
+		l.bg:SetGradient("HORIZONTAL", CreateColor(0, 0, 0, 0), CreateColor(0, 0, 0, 0.55))
 	else
 		l.bg:SetColorTexture(0, 0, 0, 0.35)
 	end
 	l.icon = l:CreateTexture(nil, "ARTWORK")
 	l.icon:SetSize(20, 20)
-	l.icon:SetPoint("LEFT", 2, 0)
+	l.icon:SetPoint("RIGHT", -2, 0)
 	l.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
 	l.badge = l:CreateTexture(nil, "OVERLAY")
 	l.badge:SetSize(14, 14)
-	l.badge:SetPoint("TOPLEFT", l.icon, "TOPLEFT", -5, 5)
+	l.badge:SetPoint("TOPRIGHT", l.icon, "TOPRIGHT", 5, 5)
 	l.text = l:CreateFontString(nil, "OVERLAY")
 	if not l.text:SetFont(FONT, 14, "OUTLINE") then l.text:SetFontObject("GameFontNormal") end
-	l.text:SetPoint("LEFT", l.icon, "RIGHT", 6, 0)
-	l.text:SetJustifyH("LEFT")
+	l.text:SetPoint("RIGHT", l.icon, "LEFT", -6, 0)
+	l.text:SetJustifyH("RIGHT")
 	l.text:SetWordWrap(false)
 	l.tag = l:CreateFontString(nil, "OVERLAY")
 	if not l.tag:SetFont(FONT, 11, "OUTLINE") then l.tag:SetFontObject("GameFontNormalSmall") end
-	l.tag:SetPoint("LEFT", l.text, "RIGHT", 6, 0)
-	l.tag:SetJustifyH("LEFT")
+	l.tag:SetPoint("RIGHT", l.text, "LEFT", -6, 0)
+	l.tag:SetJustifyH("RIGHT")
 	return l
 end
 
@@ -132,7 +134,7 @@ local function layout()
 	-- Newest at the bottom, like the screenshot of the idea.
 	for i, l in ipairs(lines) do
 		l:ClearAllPoints()
-		l:SetPoint("TOPLEFT", holder, "TOPLEFT", 0, -(i - 1) * LINE_H)
+		l:SetPoint("TOPRIGHT", holder, "TOPRIGHT", 0, -(i - 1) * LINE_H)
 	end
 end
 
