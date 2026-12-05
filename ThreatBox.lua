@@ -163,6 +163,8 @@ local function isTank()
 	return inst == "party" or inst == "raid"
 end
 
+ns.IsTankRole = isTank
+
 local function groupUnits()
 	local units = {}
 	if IsInRaid() then

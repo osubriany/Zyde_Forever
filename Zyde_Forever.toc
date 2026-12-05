@@ -26,6 +26,7 @@ ScrapList.lua
 Ammo.lua
 InfoBar.lua
 ThreatBox.lua
+LooseMobs.lua
 PullLight.lua
 PetCare.lua
 Reminders.lua
