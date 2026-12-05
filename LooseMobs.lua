@@ -4,13 +4,21 @@
 -- the mob is in the fight and not on you, amber while it is about to leave
 -- you, gray while it is on you, and dim while it is not fighting.
 --
--- The game will not let an addon change a button's unit, or show, hide or
+-- The game will not let an addon change a button's action, or show, hide or
 -- move it, during a fight. So each row is tied to one nameplate slot
 -- (nameplate1, nameplate2 ...) ahead of time, and the game itself shows the
 -- rows whose slot holds a living enemy and stacks them with no gaps (a state
 -- driver and a secure snippet, both allowed in combat). This file only
 -- paints the text and colours, which is allowed at any time. That is why the
 -- rows do not re-sort in a fight: a loose mob turns red where it is.
+--
+-- The click is a "/tar Name" macro. Forever ignores targeting by nameplate
+-- slot from an addon (/tar [@nameplate1] does nothing; tested 2026-12-04),
+-- and plain /tar Name is the one form that works. The name can only be set
+-- out of combat, so a mob that shows up mid-fight is listed and coloured but
+-- its row is faded and does nothing until the fight ends. When its slot
+-- empties in a fight, the secure snippet clears that row's macro so it can
+-- never target a different mob later in the same fight.
 --
 -- Whether a mob is on you comes from your threat on it. When the game hides
 -- that (some dungeons), the mob's own target is used. When both are hidden,
@@ -87,7 +95,7 @@ end)
 title:SetScript("OnEnter", function(self)
 	GameTooltip:SetOwner(self, "ANCHOR_TOP")
 	GameTooltip:AddLine("Loose mobs")
-	GameTooltip:AddLine("Click a mob to target it.", 1, 1, 1, true)
+	GameTooltip:AddLine("Click a mob to target it. A faded row came in after the fight started and can be clicked once it ends.", 1, 1, 1, true)
 	GameTooltip:AddLine("Red: fighting, not on you. Amber: about to leave you. Gray: on you. Dim: not fighting.", 0.8, 0.8, 0.8, true)
 	GameTooltip:AddLine("Drag here to move (out of combat).", 0.7, 0.7, 0.7, true)
 	GameTooltip:Show()
@@ -113,6 +121,7 @@ local LAYOUT = [[
 				shown = shown + 1
 			else
 				r:Hide()
+				if self:GetAttribute("state-s" .. i) ~= "1" then r:SetAttribute("macrotext", "") end
 			end
 		end
 	end
@@ -129,8 +138,8 @@ for i = 1, SLOTS do
 	local unit = "nameplate" .. i
 	local r = CreateFrame("Button", "ZydeForeverLooseMob" .. i, list, "SecureActionButtonTemplate")
 	r:SetHeight(ROW_H)
-	r:SetAttribute("type", "target")
-	r:SetAttribute("unit", unit)
+	r:SetAttribute("type", "macro")
+	r:SetAttribute("macrotext", "")
 	r:RegisterForClicks("LeftButtonDown", "LeftButtonUp", "RightButtonDown", "RightButtonUp")
 	r.unit = unit
 	r.bg = r:CreateTexture(nil, "BACKGROUND")
@@ -200,8 +209,37 @@ local LOOK = {
 	unknown  = { 1, 1, 1, 0.05,           0.9, 0.88, 0.8 },
 }
 
+-- Out of combat: point each row's macro at the mob now in its slot.
+local function plainName(unit)
+	local name = safe(UnitName, unit)
+	if isSecret(name) or type(name) ~= "string" or name == "" then return nil end
+	return name
+end
+
+local function macroFor(unit)
+	local name = plainName(unit)
+	if not name then return "" end
+	return "/tar " .. name
+end
+
+local function arm()
+	if InCombatLockdown() then return end
+	for _, r in ipairs(rows) do
+		local want = macroFor(r.unit)
+		if r:GetAttribute("macrotext") ~= want then r:SetAttribute("macrotext", want) end
+	end
+end
+
+-- The row's macro still names the mob now in its slot.
+local function clickable(r)
+	local have = r:GetAttribute("macrotext")
+	if type(have) ~= "string" or have == "" then return false end
+	return have == macroFor(r.unit)
+end
+
 local function paintRow(r)
 	local unit = r.unit
+	r:SetAlpha(clickable(r) and 1 or 0.4)
 	-- A hidden name can be drawn but not tested, so it goes straight in.
 	local name = safe(UnitName, unit)
 	if isSecret(name) then r.name:SetText(name) else r.name:SetText(name or "") end
@@ -237,7 +275,10 @@ painter:SetScript("OnUpdate", function(_, dt)
 	elapsed = elapsed + dt
 	if elapsed < 0.2 then return end
 	elapsed = 0
-	if list:IsShown() then paint() end
+	if list:IsShown() then
+		arm()
+		paint()
+	end
 end)
 
 ---------------------------------------------------------------------------
@@ -262,6 +303,7 @@ local function apply()
 	if want then
 		if not list:GetPoint() then place() end
 		list:Show()
+		arm()
 		paint()
 	else
 		list:Hide()
