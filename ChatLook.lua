@@ -181,6 +181,17 @@ local function placeEditBox(cf, eb)
 	eb.zydePlacing = false
 end
 
+-- Not typing: the input box is invisible and lets clicks through to the
+-- tabs under it. The game's "IM" chat style keeps it on screen, faded to a
+-- gray bar, which sat over the tab row.
+local function quietEditBox(eb)
+	local typing = eb:HasFocus()
+	eb.zydeFading = true
+	eb:SetAlpha(typing and 1 or 0)
+	eb.zydeFading = false
+	eb:EnableMouse(typing)
+end
+
 local function skinFrame(cf)
 	if not cf or cf.zydeSkinned then return end
 	cf.zydeSkinned = true
@@ -211,6 +222,14 @@ local function skinFrame(cf)
 		hooksecurefunc(eb, "SetPoint", function(self)
 			if not self.zydePlacing then placeEditBox(cf, self) end
 		end)
+		eb:HookScript("OnEditFocusGained", quietEditBox)
+		eb:HookScript("OnEditFocusLost", quietEditBox)
+		eb:HookScript("OnShow", quietEditBox)
+		-- The game fades it back in on its own: keep it at 0 unless typing.
+		hooksecurefunc(eb, "SetAlpha", function(self)
+			if not self.zydeFading and not self:HasFocus() then quietEditBox(self) end
+		end)
+		quietEditBox(eb)
 	end
 	clamp(cf)
 	hooksecurefunc(cf, "SetClampRectInsets", function(self)
