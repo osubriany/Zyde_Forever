@@ -472,8 +472,25 @@ local function leftovers()
 	return list
 end
 
+-- The game's loot window opens a moment before the items are taken, which
+-- showed as a flash. It is kept invisible while fast loot runs, and only
+-- shown again if something is left in it (full bags, a bind confirmation).
+local hidWindow = false
+local function hideLootWindow()
+	if LootFrame and LootFrame.SetAlpha then
+		LootFrame:SetAlpha(0)
+		hidWindow = true
+	end
+end
+local function showLootWindow()
+	if hidWindow and LootFrame and LootFrame.SetAlpha then LootFrame:SetAlpha(1) end
+	hidWindow = false
+end
+
 local function afterBurst()
 	unmute()
+	local stillOpen = plain(safe(GetNumLootItems)) or 0
+	if stillOpen > 0 then showLootWindow() end
 	if fullHits == 0 then return end
 	fullHits = 0
 	-- One message and one voice line instead of one per item.
@@ -491,11 +508,13 @@ local function afterBurst()
 end
 
 local function fastLoot()
-	if not fastOn() then return end
-	if IsModifiedClick and IsModifiedClick("AUTOLOOTTOGGLE") then return end
+	-- (Never leave the window invisible from an earlier loot.)
+	if not fastOn() then showLootWindow() return end
+	if IsModifiedClick and IsModifiedClick("AUTOLOOTTOGGLE") then showLootWindow() return end
 	local now = GetTime()
 	if now - lastFast < 0.3 then return end
 	lastFast = now
+	hideLootWindow()
 	-- The game says "Inventory is full" (and plays a sound) once per item
 	-- that does not fit. Hold those back for the burst; one is said after.
 	burstUntil, fullHits = now + 0.9, 0
@@ -562,7 +581,11 @@ end
 ev:SetScript("OnEvent", function(_, event, msg, arg2)
 	if event == "PLAYER_LOGIN" then place() return end
 	if event == "LOOT_READY" then fastLoot() return end
-	if event == "LOOT_CLOSED" then unmute() return end
+	if event == "LOOT_CLOSED" then
+		unmute()
+		showLootWindow()
+		return
+	end
 	if event == "BAG_UPDATE_DELAYED" or event == "QUEST_LOG_UPDATE" then
 		if #lines > 0 then rejudge() end
 		return
