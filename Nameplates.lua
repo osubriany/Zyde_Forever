@@ -6,7 +6,10 @@
 --   * the full name above it (smaller, so long names fit)
 --   * a level badge on the left: difficulty color, "+" for elites, a silver
 --     dragon for rares, a skull for bosses
---   * a cast bar under it while it casts: orange = you can interrupt, gray = you can't
+--   * a cast bar under it while it casts: orange = you can interrupt, gray = you can't,
+--     and who it is aimed at on the right (YOU in red, a player in their class colour)
+--   * enemy players: the bar in their class colour
+--   * the plate under your mouse: a soft white edge
 --   * your own debuffs on it (Hunter's Mark, Serpent Sting, Sunder, Rend...) with time left
 --   * aggro: a pulsing glow and "AGGRO" when a mob attacks you, "LOOSE" when you tank and one isn't on you (see updateThreat)
 --   * bosses (dungeon and raid): a purple bar (see isBoss)
@@ -281,6 +284,10 @@ local function build(plate)
 	f.sel = ns.newEdges(f.hp, "OVERLAY", 7)
 	ns.placeEdges(f.sel, f.hp, -3, 2)
 	for _, t in ipairs(f.sel) do t:SetColorTexture(1, 1, 1, 0.9) t:Hide() end
+	-- The plate under your mouse: a softer edge (see updateHover).
+	f.hover = ns.newEdges(f.hp, "OVERLAY", 6)
+	ns.placeEdges(f.hover, f.hp, -2, 1)
+	for _, t in ipairs(f.hover) do t:SetColorTexture(1, 1, 1, 0.55) t:Hide() end
 	-- Health % (your target's plate only), inside the bar on the right.
 	f.pct = text(f.hp, 9)
 	f.pct:SetPoint("RIGHT", f.hp, "RIGHT", -3, 0)
@@ -315,9 +322,13 @@ local function build(plate)
 	f.cast.icon:SetSize(CAST_H + 4, CAST_H + 4)
 	f.cast.icon:SetPoint("RIGHT", f.cast, "LEFT", -2, 0)
 	f.cast.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+	-- Who the cast is aimed at, on the right. No width: a hidden name can't be measured.
+	f.cast.who = text(f.cast, 8)
+	f.cast.who:SetPoint("RIGHT", -3, 0)
+	f.cast.who:SetWordWrap(false)
 	f.cast.spell = text(f.cast, 8)
 	f.cast.spell:SetPoint("LEFT", 3, 0)
-	f.cast.spell:SetPoint("RIGHT", -3, 0)
+	f.cast.spell:SetPoint("RIGHT", f.cast.who, "LEFT", -4, 0)
 	f.cast.spell:SetJustifyH("LEFT")
 	f.cast.spell:SetWordWrap(false)
 	f.cast:SetScript("OnUpdate", function(self)
@@ -621,9 +632,19 @@ local function threatColor(unit)
 	return status and COLOR.threat[status] or nil
 end
 
+-- An enemy player: their class colour (nil for a mob).
+local function playerColor(unit)
+	if plain(UnitIsPlayer(unit)) ~= true then return nil end
+	local _, class = UnitClass(unit)
+	class = plain(class)
+	local cc = class and (CUSTOM_CLASS_COLORS or RAID_CLASS_COLORS or {})[class]
+	if not cc then return nil end
+	return { cc.r, cc.g, cc.b }
+end
+
 local function barColor(f, cur, maxv)
 	local unit = f.unit
-	local c = threatColor(unit)
+	local c = playerColor(unit) or threatColor(unit)
 	if not c then
 		c = reactionColor(unit)
 		if f.boss and c ~= COLOR.tapped then c = COLOR.boss end
@@ -708,6 +729,25 @@ local function castInfo(unit)
 	if cname then return cname, cicon, cstart, cend, cNot, true end
 end
 
+-- Who the cast is aimed at: the caster's target while it casts. "YOU" in red,
+-- a player in their class colour, anyone else in white. A hidden name still
+-- draws (handed to the font as it is), it just can't be checked.
+local function updateCastWho(f)
+	local who = f.cast.who
+	local tu = f.unit .. "target"
+	local exists = UnitExists(tu)
+	if isSecret(exists) or not exists then who:SetText("") return end
+	if plain(UnitIsUnit(tu, "player")) == true then
+		who:SetText("YOU")
+		who:SetTextColor(1, 0.25, 0.2)
+		return
+	end
+	local name = UnitName(tu)
+	if isSecret(name) then who:SetText(name) else who:SetText(type(name) == "string" and name or "") end
+	local cc = playerColor(tu)
+	if cc then who:SetTextColor(cc[1], cc[2], cc[3]) else who:SetTextColor(1, 1, 1) end
+end
+
 local function updateCast(f)
 	local cb = f.cast
 	if not UnitCastingInfo then cb:Hide() return end
@@ -717,6 +757,7 @@ local function updateCast(f)
 	if not pcall(cb.spell.SetText, cb.spell, name) then cb.spell:SetText("") end
 	if not pcall(cb.icon.SetTexture, cb.icon, icon) then cb.icon:SetTexture(nil) end
 	if plain(notInterruptible) then cb:SetStatusBarColor(0.55, 0.55, 0.55) else cb:SetStatusBarColor(1, 0.6, 0.15) end
+	updateCastWho(f)
 	startMS, endMS = plain(startMS), plain(endMS)
 	if startMS and endMS and endMS > startMS then
 		cb.startT, cb.endT, cb.timed = startMS / 1000, endMS / 1000, true
@@ -1126,10 +1167,19 @@ local function updateTarget(f)
 	updateCombo(f)
 end
 
+-- The plate under your mouse (not your target: that has its own white edge).
+local hoverOn = false
+local function updateHover(f)
+	local over = plain(UnitIsUnit(f.unit, "mouseover")) == true and plain(UnitIsUnit(f.unit, "target")) ~= true
+	for _, t in ipairs(f.hover) do t:SetShown(over) end
+	if over then hoverOn = true end
+end
+
 local function updateAll(f)
 	f.boss = isBoss(f.unit)
 	updateHealth(f, true) -- (new mob on this plate: no easing from the last one)
 	updateTarget(f)
+	updateHover(f)
 	updateName(f)
 	updateCast(f)
 	updateAuras(f)
@@ -1202,7 +1252,8 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		for _, e in ipairs({ "NAME_PLATE_CREATED", "NAME_PLATE_UNIT_ADDED", "NAME_PLATE_UNIT_REMOVED", "UNIT_HEALTH", "UNIT_MAXHEALTH",
 			"UNIT_NAME_UPDATE", "UNIT_LEVEL", "UNIT_FACTION", "UNIT_FLAGS", "UNIT_CLASSIFICATION_CHANGED", "UNIT_AURA",
 			"UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE", "QUEST_LOG_UPDATE", "UPDATE_SHAPESHIFT_FORM",
-			"GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_TARGET_CHANGED", "RAID_TARGET_UPDATE", "INSTANCE_ENCOUNTER_ENGAGE_UNIT" }) do
+			"GROUP_ROSTER_UPDATE", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_TARGET_CHANGED", "RAID_TARGET_UPDATE", "INSTANCE_ENCOUNTER_ENGAGE_UNIT",
+			"UPDATE_MOUSEOVER_UNIT", "UNIT_TARGET" }) do
 			pcall(ev.RegisterEvent, ev, e)
 		end
 		for e in pairs(CAST) do pcall(ev.RegisterEvent, ev, e) end
@@ -1240,7 +1291,19 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		for _, p in pairs(skinned) do
 			updatePct(p, UnitHealth(p.unit), UnitHealthMax(p.unit))
 			updateTarget(p)
+			updateHover(p)
 		end
+		return
+	end
+	if event == "UPDATE_MOUSEOVER_UNIT" then
+		hoverOn = false
+		for _, p in pairs(skinned) do updateHover(p) end
+		return
+	end
+	if event == "UNIT_TARGET" then
+		-- A caster switched targets mid-cast: the name on its cast bar follows.
+		local p = unit and skinned[unit]
+		if p and p.cast:IsShown() then updateCastWho(p) end
 		return
 	end
 	if event == "QUEST_LOG_UPDATE" then
@@ -1278,6 +1341,13 @@ ev:SetScript("OnEvent", function(_, event, unit)
 	else
 		updateName(f)
 	end
+end)
+
+-- The mouse moving off a plate sends no event: check while an edge is up.
+C_Timer.NewTicker(0.15, function()
+	if not hoverOn or UnitExists("mouseover") then return end
+	hoverOn = false
+	for _, p in pairs(skinned) do updateHover(p) end
 end)
 
 -- Combo points: redraw your target's pips when they change (or you shift in / out of cat form).
