@@ -217,6 +217,9 @@ local FEATURES = {
 	{ key = "fishing", short = "one-key fishing", label = "One Button Fishing", desc = "Same key casts and reels in (set the key in Keybindings)" },
 	{ key = "mounts", short = "random favorite mount", label = "Favorite mounts", desc = "A key summons a random mount from the ones you tick with Choose. Tick none and it uses every mount you know. It skips the mount you are already on when you know another. Set the key in Keybindings > Zyde Forever: Random favorite mount" },
 	{ key = "buttonBag", short = "one button, a key for the rest", label = "Minimap button bag", desc = "Gathers the other addon buttons on the minimap onto one button. Click that button to spread them out. Drag it around the minimap to move it. Hold Buttons at cursor (Options > Keybindings > Zyde Forever) to open tradeskills, the game menu, and those buttons at the mouse" },
+	{ key = "chatSkin", short = "flat chat look", label = "Chat look", desc = "Chat in Zyde's look: a flat dark panel with a thin edge, flat tabs (gold for the one you're on) and a flat input box. The chat buttons column is hidden: scroll with the mouse wheel, right-click a tab for the rest. Turning it off needs a /reload", reload = true },
+	{ key = "chatShort", short = "[T] [G] [P]", label = "Short channel names", desc = "Channel names cut down: [2. Trade - City] becomes [T], [Guild] [G], [Party] [P], [LookingForGroup] [LFG], and whispers read « Name: (from) and » Name: (to). Still clickable" },
+	{ key = "chatWhisper", short = "pink pulsing tab", label = "Whisper alert", desc = "A whisper that comes in while you aren't typing turns its chat tab pink and pulsing until you click the tab or start typing. The game's taskbar icon flashes when the game is in the background" },
 	{ key = "chatArrows", short = "arrows move the cursor", label = "Arrow keys in chat", desc = "While you type in the chat box, the arrow keys move the cursor (left, right) and step through lines you already sent (up, down) instead of turning you. Off: the arrows turn you as before" },
 	{ key = "minimap", short = "zone and local time", label = "Minimap", desc = "A few looks for the minimap: Round, Gilded, or Square. Shift-drag the map to move it (/zyde minimapreset puts it back). The zone name sits under it, with your local time below. Off while SexyMap is loaded", conflict = "SexyMap" },
 	{ key = "mapSkin", short = "the map in Zyde's look", label = "World map look", desc = "The world map in Zyde's look: a flat dark frame with a gold title and square buttons, flat tabs along the top (purple for the map you're on), and a dark quest list with flat headings. The map, its icons and pins are unchanged. Off until you tick it", defaultOff = true, reload = true },
@@ -1925,7 +1928,8 @@ local CATEGORIES = {
 			{ "reminders", children = {}, choosers = { "reminderSize" } },
 			{ group = "Action bars", children = { "hideBars", "hideMicroMenu", "barTidy", "rotation" } },
 			{ "minimap", children = {}, choosers = { "minimapLook" } },
-			"mapSkin", "chatArrows",
+			"mapSkin",
+			{ group = "Chat", children = { "chatSkin", "chatShort", "chatWhisper", "chatArrows" } },
 			"buttonBag", "gear",
 			{ "radial", children = {}, choosers = { "radialUse" }, button = { label = "Set up", click = function() if ns.Radial then ns.Radial.ToggleEditor() end end } },
 		} },
@@ -1959,6 +1963,7 @@ local CHILD_LABEL = {
 	hideBars = "Hide bar art", hideMicroMenu = "Hide micro menu", barTidy = "Tidy keys & slots",
 	questAlert = "Quest glow", questIcons = "Game icons", nodeGlow = "Herb, ore, chest glow",
 	questMobs = "Quest mobs", questieDrops = "Drop chances", looseMobs = "Clickable loose mobs",
+	chatSkin = "Flat look", chatShort = "Short names", chatWhisper = "Whisper alert", chatArrows = "Arrow keys",
 }
 
 -- Short names for "needs ..." notes (an addon's folder name can be long).

@@ -11,6 +11,7 @@
 
 Zyde_Forever.lua
 ChatArrows.lua
+ChatLook.lua
 Presence.lua
 Gear.lua
 XP.lua
