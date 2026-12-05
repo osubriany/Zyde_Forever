@@ -473,19 +473,27 @@ local function leftovers()
 end
 
 -- The game's loot window opens a moment before the items are taken, which
--- showed as a flash. It is kept invisible while fast loot runs, and only
--- shown again if something is left in it (full bags, a bind confirmation).
-local hidWindow = false
-local function hideLootWindow()
-	if LootFrame and LootFrame.SetAlpha then
-		LootFrame:SetAlpha(0)
-		hidWindow = true
+-- showed as a flash (making it see-through did not hold: its own fade-in
+-- undid that). So while Fast loot is on, the window is told not to open by
+-- itself at all (it stops listening for LOOT_OPENED), and is opened here only
+-- when wanted: Shift held, or something left in it after the burst (full
+-- bags, a bind confirmation).
+local openedArgs = {}
+local function blockWindow(block)
+	if not (LootFrame and LootFrame.UnregisterEvent) then return end
+	if block then
+		LootFrame:UnregisterEvent("LOOT_OPENED")
+	else
+		LootFrame:RegisterEvent("LOOT_OPENED")
 	end
 end
-local function showLootWindow()
-	if hidWindow and LootFrame and LootFrame.SetAlpha then LootFrame:SetAlpha(1) end
-	hidWindow = false
+local function openLootWindow()
+	if not LootFrame or LootFrame:IsShown() then return end
+	if (plain(safe(GetNumLootItems)) or 0) == 0 then return end
+	local handler = LootFrame:GetScript("OnEvent")
+	if handler then pcall(handler, LootFrame, "LOOT_OPENED", unpack(openedArgs)) end
 end
+local function showLootWindow() openLootWindow() end
 
 local function afterBurst()
 	unmute()
@@ -507,14 +515,13 @@ local function afterBurst()
 	for i = 1, math.min(3, #left) do addItem(left[i].link, left[i].n, true) end
 end
 
+-- true: this loot is taken by fast loot. false: the normal window is wanted.
 local function fastLoot()
-	-- (Never leave the window invisible from an earlier loot.)
-	if not fastOn() then showLootWindow() return end
-	if IsModifiedClick and IsModifiedClick("AUTOLOOTTOGGLE") then showLootWindow() return end
+	if not fastOn() then return false end
+	if IsModifiedClick and IsModifiedClick("AUTOLOOTTOGGLE") then return false end
 	local now = GetTime()
-	if now - lastFast < 0.3 then return end
+	if now - lastFast < 0.3 then return true end
 	lastFast = now
-	hideLootWindow()
 	-- The game says "Inventory is full" (and plays a sound) once per item
 	-- that does not fit. Hold those back for the burst; one is said after.
 	burstUntil, fullHits = now + 0.9, 0
@@ -527,6 +534,7 @@ local function fastLoot()
 		if isSecret(locked) or not locked then pcall(LootSlot, slot) end
 	end
 	C_Timer.After(0.8, afterBurst) -- server replies can take a moment
+	return true
 end
 
 ---------------------------------------------------------------------------
@@ -574,16 +582,26 @@ local function readMoney(msg)
 end
 
 local ev = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_LOGIN", "LOOT_READY", "LOOT_CLOSED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY",
+for _, e in ipairs({ "PLAYER_LOGIN", "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY",
 	"UI_ERROR_MESSAGE", "BAG_UPDATE_DELAYED", "QUEST_LOG_UPDATE" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, msg, arg2)
-	if event == "PLAYER_LOGIN" then place() return end
+	if event == "PLAYER_LOGIN" then
+		place()
+		blockWindow(fastOn())
+		return
+	end
 	if event == "LOOT_READY" then fastLoot() return end
+	if event == "LOOT_OPENED" then
+		openedArgs = { msg, arg2 }
+		-- The game window is blocked only while Fast loot is on. It opens
+		-- here when this loot is not a fast one (Shift held).
+		if fastOn() and not fastLoot() then openLootWindow() end
+		return
+	end
 	if event == "LOOT_CLOSED" then
 		unmute()
-		showLootWindow()
 		return
 	end
 	if event == "BAG_UPDATE_DELAYED" or event == "QUEST_LOG_UPDATE" then
@@ -615,6 +633,7 @@ ev:SetScript("OnEvent", function(_, event, msg, arg2)
 end)
 
 ns.OnFeatureChanged(function(key)
+	if key == "fastLoot" then blockWindow(fastOn()) end
 	if key == "lootFeed" and not feedOn() then
 		for i = #lines, 1, -1 do drop(lines[i]) end
 	end
