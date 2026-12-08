@@ -11,7 +11,8 @@
 --   * enemy players: the bar in their class colour
 --   * the plate under your mouse: a soft white edge
 --   * your own debuffs on it (Hunter's Mark, Serpent Sting, Sunder, Rend...) with time left
---   * aggro: a pulsing glow and "AGGRO" when a mob attacks you, "LOOSE" when you tank and one isn't on you (see updateThreat)
+--   * threat (the Threat option): the bar coloured by your threat, the percent on the left,
+--     and a pulsing glow: "AGGRO" when a mob attacks you, "LOOSE" when you tank and one isn't on you (see updateThreat)
 --   * bosses (dungeon and raid): a purple bar (see isBoss)
 --   * warriors: the bar turns orange below 20% health (Execute range)
 --   * quests (Questie): the quest icon, your count ("3/8") and the drop chance
@@ -269,7 +270,7 @@ local function build(plate)
 	f.aggro.edges = ns.newEdges(f.aggro, "OVERLAY", 7)
 	ns.placeEdges(f.aggro.edges, f.aggro, -6, 2)
 	f.aggro.tag = text(f.aggro, 8)
-	f.aggro.tag:SetPoint("LEFT", f.aggro, "LEFT", 3, 0)
+	f.aggro.tag:SetPoint("LEFT", f.aggro, "LEFT", 32, 0) -- (right of the threat percent)
 	f.aggro.pulse = f.aggro:CreateAnimationGroup()
 	f.aggro.pulse:SetLooping("BOUNCE")
 	do
@@ -292,6 +293,15 @@ local function build(plate)
 	f.pct = text(f.hp, 9)
 	f.pct:SetPoint("RIGHT", f.hp, "RIGHT", -3, 0)
 	f.pct:SetTextColor(1, 1, 1)
+	-- Your threat percent, inside the bar on the left (see updateThreat).
+	-- The % is its own text: a hidden number cannot be joined to a sign.
+	f.threat = text(f.hp, 9)
+	f.threat:SetPoint("LEFT", f.hp, "LEFT", 3, 0)
+	f.threat:SetTextColor(1, 1, 1)
+	f.threatMark = text(f.hp, 9)
+	f.threatMark:SetPoint("LEFT", f.threat, "RIGHT", 0, 0)
+	f.threatMark:SetText("%")
+	f.threatMark:Hide()
 
 	f.name = text(f, 10)
 	f.name:SetPoint("BOTTOM", f, "TOP", 0, 3)
@@ -622,10 +632,59 @@ function ns.BossDebug()
 	print(P .. "counted as a boss: " .. tostring(isBoss(u)))
 end
 
+local function threatOn() return ns.F("plateThreat") end
+
+-- Your percent on this mob. A hidden one is returned as-is so it can be drawn.
+-- While you hold the mob the percent is often left out, which means 100.
+local function threatNumber(unit)
+	if not UnitDetailedThreatSituation then return nil end
+	local tanking, status, scaled, raw = safe(UnitDetailedThreatSituation, "player", unit)
+	if isSecret(scaled) then return scaled end
+	if type(scaled) == "number" then return scaled end
+	if isSecret(raw) then return raw end
+	if type(raw) == "number" then return raw end
+	if isSecret(tanking) or isSecret(status) then return nil end
+	if tanking == true or status == 2 or status == 3 then return 100 end
+	return nil
+end
+
+local function showThreatNum(f, n, color)
+	local fs, mark = f.threat, f.threatMark
+	if not fs then return end
+	local function clear()
+		fs:SetText("")
+		if mark then mark:Hide() end
+	end
+	if n == nil then clear() return end
+	if color then
+		fs:SetTextColor(color[1], color[2], color[3])
+		if mark then mark:SetTextColor(color[1], color[2], color[3]) end
+	else
+		fs:SetTextColor(1, 1, 1)
+		if mark then mark:SetTextColor(1, 1, 1) end
+	end
+	local function show(v)
+		fs:SetText(v)
+		if mark then mark:Show() end
+	end
+	-- Whole number only. A hidden percent can be rounded and drawn, not joined to "%".
+	if isSecret(n) then
+		if C_StringUtil and C_StringUtil.RoundToNearestString then
+			local s = safe(C_StringUtil.RoundToNearestString, n)
+			if isSecret(s) or type(s) == "string" or type(s) == "number" then show(s) return end
+		end
+		show(n)
+		return
+	end
+	if type(n) ~= "number" then clear() return end
+	show(tostring(math.floor(n + 0.5)))
+end
+
 -- A mob in a fight: coloured by your threat on it. Green 0 (safe, or you hold it), yellow 1 (about
 -- to pull it), orange 2 (tanking, about to lose it), red 3 (it's on you). Someone else's tag
--- stays grey no matter the threat number. nil when it isn't fighting, or the game won't say.
+-- stays grey no matter the threat number. nil when Threat is off, it isn't fighting, or the game won't say.
 local function threatColor(unit)
+	if not threatOn() then return nil end
 	if not plain(UnitAffectingCombat(unit)) then return nil end
 	if notMyTap(unit) then return COLOR.tapped end
 	local status = UnitThreatSituation and plain(UnitThreatSituation("player", unit))
@@ -973,6 +1032,21 @@ local function fightingUs(unit)
 	return plain(UnitInParty(t)) == true or plain(UnitInRaid(t)) ~= nil
 end
 
+-- LOOSE / AGGRO sit just right of the percent. A hidden number has no width,
+-- so the word then starts far enough over to clear "100%".
+local function placeAggroTag(f)
+	local tag, mark = f.aggro.tag, f.threatMark
+	tag:ClearAllPoints()
+	local w = mark and mark:IsShown() and mark:GetStringWidth()
+	if not isSecret(w) and type(w) == "number" and w > 4 then
+		tag:SetPoint("LEFT", mark, "RIGHT", 3, 0)
+	elseif mark and mark:IsShown() then
+		tag:SetPoint("LEFT", f.aggro, "LEFT", 32, 0)
+	else
+		tag:SetPoint("LEFT", f.aggro, "LEFT", 3, 0)
+	end
+end
+
 local function setAggro(f, text, c)
 	local a = f.aggro
 	if not text then
@@ -980,6 +1054,7 @@ local function setAggro(f, text, c)
 		return
 	end
 	for _, t in ipairs(a.edges) do t:SetColorTexture(c[1], c[2], c[3], 1) end
+	placeAggroTag(f)
 	a.tag:SetText(text)
 	a.tag:SetTextColor(1, 1, 1)
 	if not a:IsShown() then a:Show() a.pulse:Play() end
@@ -988,18 +1063,24 @@ end
 local function updateThreat(f)
 	local unit = f.unit
 	local c, text = f.boss and BOSS_EDGE or EDGE, nil
-	local grouped = IsInGroup()
-	if plain(UnitAffectingCombat(unit)) and (grouped or UnitExists("pet")) then
+	local num, numColor
+	if threatOn() and plain(UnitAffectingCombat(unit)) then
 		local status = UnitThreatSituation and plain(UnitThreatSituation("player", unit))
-		if tanking() and grouped then
-			-- 3 = it's on you, safely. Anything else: it's on someone else.
-			if status == 2 then c, text = THREAT_WARN, "LOOSE"
-			elseif (status == nil or status < 2) and fightingUs(unit) then c, text = THREAT_BAD, "LOOSE" end
-		elseif not tanking() then
-			if status == 3 then c, text = THREAT_BAD, "AGGRO"
-			elseif status == 2 then c, text = THREAT_WARN, "AGGRO?" end
+		num = threatNumber(unit)
+		numColor = status and COLOR.threat[status]
+		local grouped = IsInGroup()
+		if grouped or UnitExists("pet") then
+			if tanking() and grouped then
+				-- 3 = it's on you, safely. Anything else: it's on someone else.
+				if status == 2 then c, text = THREAT_WARN, "LOOSE"
+				elseif (status == nil or status < 2) and fightingUs(unit) then c, text = THREAT_BAD, "LOOSE" end
+			elseif not tanking() then
+				if status == 3 then c, text = THREAT_BAD, "AGGRO"
+				elseif status == 2 then c, text = THREAT_WARN, "AGGRO?" end
+			end
 		end
 	end
+	showThreatNum(f, num, numColor)
 	setEdge(f.hp, c)
 	setAggro(f, text, c)
 	barColor(f, UnitHealth(unit), UnitHealthMax(unit)) -- (threat changed: the bar colour too)
@@ -1367,6 +1448,10 @@ end
 ns.OnFeatureChanged(function(key)
 	if key == "comboPoints" then
 		for _, f in pairs(skinned) do updateCombo(f) end
+		return
+	end
+	if key == "plateThreat" then
+		for _, f in pairs(skinned) do updateThreat(f) end
 		return
 	end
 	if key ~= "plates" then return end

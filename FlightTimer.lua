@@ -4,7 +4,8 @@
 --   * On the flight map: each destination's tooltip gets its flight time.
 -- Times: your own flights first (each landing is remembered, per faction), else the published
 -- table in FlightTimesData.lua. A flight in neither is timed as you go ("Timing this flight")
--- and known from then on.
+-- and known from then on, including a path that is not in the table yet. The time is kept
+-- under the flight point names, so it still matches the next time that path is taken.
 
 local ADDON, ns = ...
 local isSecret = ns.isSecret
@@ -16,21 +17,28 @@ local FONT = "Fonts\\FRIZQT__.TTF"
 local GOLD = { 1, 0.82, 0.2 }
 local DEFAULT_POS = { point = "CENTER", x = 0, y = 170 }
 
-local faction = UnitFactionGroup("player") or "Neutral"
+-- Resolved when the character is in the world. At file load this is often still empty,
+-- and a "Neutral" bucket would never be found again on the next flight.
+local function side()
+	local f = plain(UnitFactionGroup("player"))
+	if f == "Horde" or f == "Alliance" then return f end
+	return "Neutral"
+end
 
 local function db()
 	ZydeForeverDB = ZydeForeverDB or {}
 	local d = ZydeForeverDB
 	d.flightLearned = d.flightLearned or {}
-	d.flightLearned[faction] = d.flightLearned[faction] or {}
-	return d
+	local who = side()
+	d.flightLearned[who] = d.flightLearned[who] or {}
+	return d, who
 end
 
 ---------------------------------------------------------------------------
 -- The table: published (Classic Era with Forever's changes on top), by node ID, plus a
 -- short-name index for when the game doesn't give node IDs.
 ---------------------------------------------------------------------------
-local published, idByName
+local published, idByName, builtFor
 local function shortName(name)
 	if type(name) ~= "string" then return nil end
 	local s = (name:match("^([^,]+)") or name):gsub("^%s+", ""):gsub("%s+$", "")
@@ -38,11 +46,12 @@ local function shortName(name)
 end
 
 local function build()
-	if published then return end
-	published, idByName = {}, {}
+	local who = side()
+	if published and builtFor == who then return end
+	published, idByName, builtFor = {}, {}, who
 	local data = ns.FlightTimeData or {}
 	for _, era in ipairs({ data.classic or {}, data.forever or {}, data.recorded or {} }) do
-		local nodes = era[faction] or {}
+		local nodes = era[who] or {}
 		for from, dests in pairs(nodes) do
 			published[from] = published[from] or {}
 			for to, secs in pairs(dests) do
@@ -63,7 +72,8 @@ local function key(from, to) return tostring(from) .. ">" .. tostring(to) end
 -- from/to: node IDs when known, else short names.
 local function flightTime(from, to, fromName, toName)
 	build()
-	local learned = db().flightLearned[faction]
+	local saved, who = db()
+	local learned = saved.flightLearned[who]
 	local mine = learned[key(from, to)] or (fromName and toName and learned[key(fromName, toName)])
 	if mine and mine.secs then return mine.secs, "yours" end
 	local f = (type(from) == "number" and published[from]) or (fromName and published[idByName[fromName] or -1])
@@ -96,18 +106,42 @@ local function readMap()
 		slots[i] = { name = name, short = shortName(name) }
 		if plain(TaxiNodeGetType(i)) == "CURRENT" then here = slots[i] end
 	end
-	-- node IDs, where the game has them
+	-- Node IDs, including a flight point the slot list left out. Those are the
+	-- paths that are not in the published table yet.
 	local mapID = GetTaxiMapID and plain(GetTaxiMapID())
 	local all = mapID and C_TaxiMap and C_TaxiMap.GetAllTaxiNodes and ns.safe(C_TaxiMap.GetAllTaxiNodes, mapID)
+	local CURRENT = Enum and Enum.FlightPathState and Enum.FlightPathState.Current
 	if type(all) == "table" then
 		for _, node in ipairs(all) do
-			local s = node.slotIndex and slots[node.slotIndex]
-			if s and type(node.nodeID) == "number" then s.id = node.nodeID end
+			if type(node) == "table" then
+				local slot = plain(node.slotIndex)
+				local name = plain(node.name)
+				local s = type(slot) == "number" and slots[slot] or nil
+				if not s and type(slot) == "number" then
+					s = { name = name, short = shortName(name) }
+					slots[slot] = s
+				end
+				if s then
+					local id = plain(node.nodeID)
+					if type(id) == "number" then s.id = id end
+					if name and not s.short then
+						s.name = name
+						s.short = shortName(name)
+					end
+					local state = plain(node.state)
+					if state == CURRENT or (CURRENT == nil and state == 0) then here = s end
+				end
+			end
 		end
 	end
 	build()
 	for _, s in pairs(slots) do
 		if not s.id and s.short then s.id = idByName[s.short] end
+	end
+	if not here then
+		local zone = plain(GetMinimapZoneText and GetMinimapZoneText()) or plain(GetSubZoneText and GetSubZoneText())
+		local short = shortName(zone)
+		if short then here = { name = zone, short = short, id = idByName[short] } end
 	end
 end
 
@@ -236,22 +270,32 @@ local function tick()
 	end
 end
 
+local function remember(took)
+	local from, to = flight.from, flight.to
+	local fromName, toName = flight.fromName, flight.toName
+	if not (to or toName) or took <= 8 then return end
+	-- Left the flight early: much shorter than the time already known. A flight
+	-- that runs longer than the published table is a path that table does not have.
+	if flight.secs and took < flight.secs * 0.65 then return end
+	local saved, who = db()
+	local learned = saved.flightLearned[who]
+	local function put(a, b)
+		if a == nil or b == nil or a == "" or b == "" then return end
+		local k = key(a, b)
+		local e = learned[k] or { n = 0 }
+		e.n = math.min((e.n or 0) + 1, 5)
+		e.secs = e.secs and (e.secs + (took - e.secs) / e.n) or took -- (a running mean of the last few)
+		e.secs = math.floor(e.secs + 0.5)
+		learned[k] = e
+	end
+	put(from, to)
+	if fromName and toName and not (from == fromName and to == toName) then put(fromName, toName) end
+end
+
 local function land()
 	if not flight then return end
 	local took = GetTime() - flight.started
-	-- Remember it: a whole flight only (not cut short), and not wildly off the published time.
-	if took > 15 and flight.to then
-		local ok = not flight.secs or flight.source == "yours" or math.abs(took - flight.secs) < flight.secs * 0.35
-		if ok then
-			local learned = db().flightLearned[faction]
-			local k = key(flight.from or flight.fromName, flight.to)
-			local e = learned[k] or { n = 0 }
-			e.n = math.min(e.n + 1, 5)
-			e.secs = e.secs and (e.secs + (took - e.secs) / e.n) or took -- (a running mean of the last few)
-			e.secs = math.floor(e.secs + 0.5)
-			learned[k] = e
-		end
-	end
+	remember(took)
 	flight = nil
 	landedAt = GetTime()
 	caption:SetText("ARRIVED")
@@ -274,24 +318,50 @@ local function takeOff()
 	if on() then show() tick() end
 end
 
--- You picked a destination.
-hooksecurefunc("TakeTaxiNode", function(slot)
-	if not next(slots) then readMap() end
-	local s = slots[slot]
+local function choose(s)
 	if not s then return end
+	local toName = s.short
+	local to = s.id or toName
+	if not to then return end
+	local fromName = here and here.short
 	local from = here and (here.id or here.short)
-	local to = s.id or s.short
-	local secs, source = flightTime(from, to, here and here.short, s.short)
-	chosen = { from = from, to = to, fromName = here and here.short, toName = s.short, secs = secs, source = source, at = GetTime() }
-end)
+	local secs, source = flightTime(from, to, fromName, toName)
+	chosen = { from = from, to = to, fromName = fromName, toName = toName, secs = secs, source = source, at = GetTime() }
+end
 
--- The flight map: add the time to each destination's tooltip.
-local function tooltipFor(button)
-	if not on() or not button or not GameTooltip:IsShown() then return end
-	local slot = button.GetID and button:GetID()
-	local s = slot and slots[slot]
-	if not s or s == here or not here then return end
-	local secs, source = flightTime(here.id or here.short, s.id or s.short, here.short, s.short)
+-- You picked a destination. The new flight map passes a node the classic slot
+-- list does not have when that path is not in the table yet.
+local function onTake(slot)
+	if not next(slots) then readMap() end
+	local s = type(slot) == "number" and slots[slot] or nil
+	if not s and type(slot) == "number" and TaxiNodeName then
+		local ok, name = pcall(TaxiNodeName, slot)
+		name = ok and plain(name) or nil
+		local short = shortName(name)
+		if short then s = { name = name, short = short, id = idByName and idByName[short] } end
+	end
+	choose(s)
+end
+if type(TakeTaxiNode) == "function" then hooksecurefunc("TakeTaxiNode", onTake) end
+if C_TaxiMap and type(C_TaxiMap.TakeTaxiNode) == "function" then
+	hooksecurefunc(C_TaxiMap, "TakeTaxiNode", function(nodeID)
+		nodeID = plain(nodeID)
+		if type(nodeID) ~= "number" then return end
+		if not next(slots) then readMap() end
+		local s
+		for _, slot in pairs(slots) do
+			if slot.id == nodeID then s = slot break end
+		end
+		choose(s or { id = nodeID })
+	end)
+end
+
+local function addFlightLine(toId, toName)
+	if not on() or not here or not GameTooltip or not GameTooltip:IsShown() then return end
+	if toName and toName == here.short then return end
+	local dest = toId or toName
+	if not dest or dest == (here.id or here.short) then return end
+	local secs, source = flightTime(here.id or here.short, dest, here.short, toName)
 	if secs then
 		GameTooltip:AddLine(("Flight time: %s%s"):format(clock(secs), source == "yours" and " (your last flights)" or ""),
 			GOLD[1], GOLD[2], GOLD[3])
@@ -300,7 +370,53 @@ local function tooltipFor(button)
 	end
 	GameTooltip:Show()
 end
+
+-- The flight map: add the time to each destination's tooltip.
+local function tooltipFor(button)
+	if not button then return end
+	local slot = button.GetID and button:GetID()
+	local s = slot and slots[slot]
+	if not s then return end
+	addFlightLine(s.id, s.short)
+end
 if type(TaxiNodeOnButtonEnter) == "function" then hooksecurefunc("TaxiNodeOnButtonEnter", tooltipFor) end
+
+local pinsHooked
+local function onPin(self)
+	local data = self and self.taxiNodeData
+	if type(data) ~= "table" then return end
+	if not next(slots) then readMap() end
+	local slot = plain(data.slotIndex)
+	if type(slot) ~= "number" and self.GetID then slot = self:GetID() end
+	local s = type(slot) == "number" and slots[slot] or nil
+	if not s then
+		local name = plain(data.name)
+		local id = plain(data.nodeID)
+		s = { name = name, short = shortName(name), id = type(id) == "number" and id or nil }
+	end
+	choose(s)
+end
+
+local function hookPins()
+	local mixin = FlightMap_FlightPointPinMixin
+	if not pinsHooked and type(mixin) == "table" and type(mixin.OnClick) == "function" then
+		pinsHooked = true
+		hooksecurefunc(mixin, "OnClick", onPin)
+	end
+	local pool = FlightMapFrame and FlightMapFrame.pinPools and FlightMapFrame.pinPools.FlightMap_FlightPointPinTemplate
+	if not pool or not pool.EnumerateActive then return end
+	for pin in pool:EnumerateActive() do
+		if not pin.zydeFlightHooked and pin.HookScript then
+			pin.zydeFlightHooked = true
+			pin:HookScript("OnClick", onPin)
+			pin:HookScript("OnEnter", function(self)
+				local data = self.taxiNodeData
+				if type(data) ~= "table" then return end
+				addFlightLine(plain(data.nodeID), shortName(plain(data.name)))
+			end)
+		end
+	end
+end
 
 ---------------------------------------------------------------------------
 -- Events
@@ -309,16 +425,49 @@ local ev = CreateFrame("Frame")
 for _, e in ipairs({ "TAXIMAP_OPENED", "PLAYER_CONTROL_LOST", "PLAYER_CONTROL_GAINED", "PLAYER_ENTERING_WORLD" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
+-- A zone change mid-flight unloads the world and briefly says you are not on
+-- the taxi. That is not a landing, and it used to throw away the time.
+-- true / false only when the game actually says so. Nil means "don't know".
+local function taxiState()
+	local v = UnitOnTaxi and UnitOnTaxi("player")
+	if isSecret(v) then return nil end
+	if v == true then return true end
+	if v == false then return false end
+	return nil
+end
+
+local function inWorld()
+	if not IsPlayerInWorld then return true end
+	return IsPlayerInWorld() and true or false
+end
+
+local settling
+local function considerLanding()
+	if not flight or settling then return end
+	if not inWorld() or taxiState() ~= false or GetTime() - flight.started <= 3 then return end
+	settling = true
+	C_Timer.After(1, function()
+		settling = false
+		if flight and inWorld() and taxiState() == false then land() end
+	end)
+end
+
 ev:SetScript("OnEvent", function(_, event)
 	if event == "TAXIMAP_OPENED" then
 		readMap()
+		C_Timer.After(0.1, hookPins)
+		C_Timer.After(0.4, hookPins)
 	elseif event == "PLAYER_CONTROL_LOST" then
 		takeOff()
 	elseif event == "PLAYER_CONTROL_GAINED" then
-		if flight and not plain(UnitOnTaxi("player")) then land() end
+		considerLanding()
 	elseif event == "PLAYER_ENTERING_WORLD" then
-		-- (a reload mid-flight: nothing to count from, so no panel)
-		if not plain(UnitOnTaxi("player")) then flight = nil panel:Hide() end
+		-- A reload has no flight to continue. A zone change during one does.
+		if flight then
+			if on() then show() end
+		elseif not plain(UnitOnTaxi("player")) then
+			panel:Hide()
+		end
 	end
 end)
 
@@ -336,9 +485,8 @@ watcher:SetScript("OnUpdate", function(_, dt)
 	wwait = wwait + dt
 	if wwait < 0.25 then return end
 	wwait = 0
-	local onTaxi = plain(UnitOnTaxi("player"))
-	if onTaxi and chosen and not flight then takeOff()
-	elseif flight and onTaxi == false and GetTime() - flight.started > 3 then land() end
+	if taxiState() == true and chosen and not flight then takeOff()
+	elseif flight then considerLanding() end
 end)
 
 ns.OnFeatureChanged(function(k)
@@ -361,10 +509,11 @@ function ns.FlightTimerCommand(arg)
 		nodes = nodes + 1
 		for k in pairs(dests) do if k ~= "name" then routes = routes + 1 end end
 	end
+	local saved, who = db()
 	local mine = 0
-	for _ in pairs(db().flightLearned[faction]) do mine = mine + 1 end
+	for _ in pairs(saved.flightLearned[who]) do mine = mine + 1 end
 	print(P .. ("flight timer: %d published %s flight times from %d flight points, %d timed by you"):format(
-		routes, faction, nodes, mine))
+		routes, who, nodes, mine))
 	if flight then
 		print(P .. ("  flying %s -> %s: %s (%s)"):format(tostring(flight.fromName), tostring(flight.toName),
 			flight.secs and clock(flight.secs) or "unknown", flight.source or "timing it"))

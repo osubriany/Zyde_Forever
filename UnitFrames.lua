@@ -346,6 +346,12 @@ end
 local function healthColor(f)
 	local unit = f.unit
 	if isOffline(unit) or isDead(unit) then return unpack(C.dead) end
+	-- Way out of range: still their class colour, dulled, so the bar reads as gone.
+	if f.rangeFar then
+		local r, g, b = classColor(unit)
+		if r then return r * 0.4, g * 0.4, b * 0.4 end
+		return 0.28, 0.28, 0.28
+	end
 	if unit == "player" then
 		local r, g, b = classColor(unit)
 		if r then return r, g, b end
@@ -369,6 +375,7 @@ end
 local function setHealthText(f, cur, maxv)
 	local unit, fs = f.unit, f.text
 	if isOffline(unit) then fs:SetText("Offline") return end
+	if f.rangeFar then fs:SetText("Far") return end
 	if isDead(unit) then
 		fs:SetText(plain(UnitIsGhost(unit)) and "Ghost" or "Dead")
 		return
@@ -584,11 +591,52 @@ local function updateName(f)
 	end
 end
 
-local function updateRange(f)
-	if not f.isGroup or unlocked then f:SetAlpha(1) return end
-	local inRange, checked = UnitInRange(f.unit)
+-- "out": past spell range, still around. "far": another zone, or past the
+-- distance the game will even measure. UnitInRange stops checking that far
+-- and reports nothing, which used to leave the frame at full strength.
+local FAR_YARDS = 80
+local function rangeKind(unit)
+	if plain(UnitIsUnit(unit, "player")) or isOffline(unit) then return "in" end
+	if UnitDistanceSquared then
+		local distSq, checked = UnitDistanceSquared(unit)
+		distSq, checked = plain(distSq), plain(checked)
+		if checked and type(distSq) == "number" then
+			if distSq > FAR_YARDS * FAR_YARDS then return "far" end
+			if distSq > 38 * 38 then return "out" end
+			return "in"
+		end
+		if checked == false and plain(UnitIsVisible(unit)) == false then return "far" end
+	end
+	local inRange, checked = UnitInRange(unit)
 	inRange, checked = plain(inRange), plain(checked)
-	f:SetAlpha((checked and inRange == false) and 0.45 or 1)
+	local visible = plain(UnitIsVisible(unit))
+	if checked == false then
+		if visible == false then return "far" end
+		return "in"
+	end
+	if inRange == false then
+		if visible == false then return "far" end
+		return "out"
+	end
+	return "in"
+end
+
+local function updateRange(f)
+	if not f.isGroup or unlocked then
+		if f.rangeFar then f.rangeFar = nil updateHealth(f) end
+		f:SetAlpha(1)
+		return
+	end
+	if not UnitExists(f.unit) then f:SetAlpha(1) return end
+	local kind = rangeKind(f.unit)
+	local far = kind == "far"
+	local was = f.rangeFar and true or false
+	f.rangeFar = far or nil
+	f:SetAlpha((far or kind == "out") and (far and 0.4 or 0.45) or 1)
+	if far ~= was then
+		updateHealth(f)
+		if f.skinUpdate then f.skinUpdate(f) end
+	end
 end
 
 -- Raid marker: the game's sheet of 8 icons, 4 across.
@@ -2179,7 +2227,7 @@ local function skinUpdate(f)
 	local unit = f.unit
 	if not UnitExists(unit) then return end
 	pcall(SetPortraitTexture, f.portrait, unit)
-	f.portrait:SetDesaturated(isDead(unit) or isOffline(unit))
+	f.portrait:SetDesaturated(isDead(unit) or isOffline(unit) or f.rangeFar)
 	local r, g, b, special = ringColor(f)
 	local kind = f.ringKind
 	if kind == "steel" and not special then

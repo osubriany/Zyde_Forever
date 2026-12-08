@@ -455,6 +455,34 @@ local function unmute()
 	mutedErrors = false
 end
 
+-- A slot the player can still take: an item, or coins.
+local function lootRemaining()
+	local n = plain(safe(GetNumLootItems)) or 0
+	if n <= 0 then return false end
+	local money = Enum and Enum.LootSlotType and Enum.LootSlotType.Money or 2
+	for slot = 1, n do
+		if LootSlotHasItem and LootSlotHasItem(slot) then return true end
+		local kind = GetLootSlotType and plain(safe(GetLootSlotType, slot))
+		if kind == money then return true end
+		if not LootSlotHasItem then
+			local link = plain(safe(GetLootSlotLink, slot))
+			if type(link) == "string" and link ~= "" then return true end
+		end
+	end
+	return false
+end
+
+-- A bind confirmation is up: leave the window, the click is theirs.
+local function confirmUp()
+	if not StaticPopup_Visible then return false end
+	return StaticPopup_Visible("LOOT_BIND") or StaticPopup_Visible("EQUIP_BIND")
+end
+
+local function dismissLootWindow()
+	if LootFrame and LootFrame.IsShown and LootFrame:IsShown() then LootFrame:Hide() end
+	if CloseLoot then pcall(CloseLoot) end
+end
+
 -- What the loot window still holds after the burst (items only).
 local function leftovers()
 	local list = {}
@@ -495,10 +523,14 @@ local function openLootWindow()
 end
 local function showLootWindow() openLootWindow() end
 
-local function afterBurst()
+local burstGen = 0
+local function afterBurst(gen)
+	if gen ~= burstGen then return end
 	unmute()
-	local stillOpen = plain(safe(GetNumLootItems)) or 0
-	if stillOpen > 0 then showLootWindow() end
+	-- Taken items used to leave the window up: the count can still be
+	-- above zero after the slots are empty. Close it once nothing is left.
+	if confirmUp() or lootRemaining() then showLootWindow()
+	else dismissLootWindow() end
 	if fullHits == 0 then return end
 	fullHits = 0
 	-- One message and one voice line instead of one per item.
@@ -525,6 +557,7 @@ local function fastLoot()
 	-- The game says "Inventory is full" (and plays a sound) once per item
 	-- that does not fit. Hold those back for the burst; one is said after.
 	burstUntil, fullHits = now + 0.9, 0
+	burstGen = burstGen + 1
 	if UIErrorsFrame and not mutedErrors then
 		mutedErrors = pcall(UIErrorsFrame.UnregisterEvent, UIErrorsFrame, "UI_ERROR_MESSAGE")
 	end
@@ -533,7 +566,8 @@ local function fastLoot()
 		local locked = select(6, safe(GetLootSlotInfo, slot))
 		if isSecret(locked) or not locked then pcall(LootSlot, slot) end
 	end
-	C_Timer.After(0.8, afterBurst) -- server replies can take a moment
+	local gen = burstGen
+	C_Timer.After(0.8, function() afterBurst(gen) end) -- server replies can take a moment
 	return true
 end
 
@@ -583,7 +617,7 @@ end
 
 local ev = CreateFrame("Frame")
 for _, e in ipairs({ "PLAYER_LOGIN", "LOOT_READY", "LOOT_OPENED", "LOOT_CLOSED", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY",
-	"UI_ERROR_MESSAGE", "BAG_UPDATE_DELAYED", "QUEST_LOG_UPDATE" }) do
+	"UI_ERROR_MESSAGE", "BAG_UPDATE_DELAYED", "QUEST_LOG_UPDATE", "LOOT_SLOT_CLEARED" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
 ev:SetScript("OnEvent", function(_, event, msg, arg2)
@@ -602,6 +636,15 @@ ev:SetScript("OnEvent", function(_, event, msg, arg2)
 	end
 	if event == "LOOT_CLOSED" then
 		unmute()
+		burstGen = burstGen + 1 -- a later corpse is not this burst
+		if fastOn() and LootFrame and LootFrame:IsShown() and not confirmUp() then LootFrame:Hide() end
+		return
+	end
+	if event == "LOOT_SLOT_CLEARED" then
+		-- The last slot going is the game saying the loot is done. An earlier
+		-- slot clearing still leaves the rest, so the count has to hit zero.
+		local n = plain(safe(GetNumLootItems)) or 0
+		if fastOn() and n <= 0 and not confirmUp() then dismissLootWindow() end
 		return
 	end
 	if event == "BAG_UPDATE_DELAYED" or event == "QUEST_LOG_UPDATE" then

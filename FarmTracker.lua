@@ -1,5 +1,6 @@
 -- Farm tracker: up to 3 items, picked from a scrolling list of what you are
--- carrying, or by Ctrl-clicking them in your bags. The window shows each name
+-- carrying, or by clicking them in your bags while that list is open. The window
+-- shows each name
 -- and how many you have in bags, the bank, and your other characters, from the
 -- inventories ItemCounts already saves. Nothing is added until you click it.
 local _, ns = ...
@@ -42,18 +43,89 @@ local function addMap(n, map, id)
 	return n + v
 end
 
+-- This character's bags, read now. Nil when a slot is hidden, so the caller
+-- keeps the last saved count instead of a short one.
+local function readBags()
+	if InCombatLockdown and InCombatLockdown() then return nil end
+	if not (C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo) then return nil end
+	local counts = {}
+	local function take(bag)
+		if type(bag) ~= "number" then return true end
+		local ok, n = pcall(C_Container.GetContainerNumSlots, bag)
+		if secret(n) then return false end
+		if not ok or type(n) ~= "number" or n <= 0 then return true end
+		for slot = 1, n do
+			local okInfo, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
+			if not okInfo or secret(info) then return false end
+			if type(info) == "table" then
+				local id = info.itemID
+				if secret(id) or secret(info.hyperlink) or secret(info.stackCount) then return false end
+				if type(id) ~= "number" and type(info.hyperlink) == "string" then
+					id = tonumber(info.hyperlink:match("item:(%d+)"))
+				end
+				if type(id) ~= "number" then
+					local occupied = info.iconFileID or info.icon or info.hasLoot
+						or (type(info.stackCount) == "number" and info.stackCount > 0)
+					if occupied then return false end
+				else
+					local c = info.stackCount
+					if type(c) ~= "number" or c < 1 then c = 1 end
+					counts[id] = (counts[id] or 0) + c
+				end
+			end
+		end
+		return true
+	end
+	if not take(0) then return nil end
+	local last = NUM_BAG_SLOTS or 4
+	for bag = 1, last do
+		if not take(bag) then return nil end
+	end
+	local reagent = (Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag) or REAGENTBAG_CONTAINER
+	if type(reagent) == "number" and (reagent < 0 or reagent > last) and not take(reagent) then return nil end
+	local keyring = (Enum and Enum.BagIndex and Enum.BagIndex.Keyring) or KEYRING_CONTAINER
+	if type(keyring) == "number" and keyring ~= reagent and (keyring < 0 or keyring > last) and not take(keyring) then return nil end
+	return counts
+end
+
+local function mine()
+	local name = UnitName("player")
+	if secret(name) or type(name) ~= "string" or name == "" then return end
+	local realm = GetRealmName and GetRealmName()
+	if secret(realm) or type(realm) ~= "string" then realm = "" end
+	return name, realm
+end
+
+local function isMine(key, row, name, realm)
+	if type(row) == "table" and row.name == name then
+		if realm == "" or row.realm == nil or row.realm == "" or row.realm == realm then return true end
+	end
+	if type(key) ~= "string" then return false end
+	if realm ~= "" and key == name .. "-" .. realm then return true end
+	return key == name
+end
+
 -- Bags + bank for every character ItemCounts has stored. Worn gear is not
 -- part of a farm count. A bank snapshot kept under the old name is used only
--- when that character has no bank of its own in itemCounts.
-local function total(id)
+-- when that character has no bank of its own in itemCounts. live, when it
+-- is a full bag read, replaces this character's saved bag count.
+local function total(id, live, name, realm)
 	local n = 0
 	local seen = {}
+	local usedLive = false
 	local all = db().itemCounts
 	if type(all) == "table" then
 		for key, row in pairs(all) do
 			if type(row) == "table" then
-				n = addMap(n, row.backpack, id)
-				n = addMap(n, row.bags, id)
+				if live and isMine(key, row, name, realm) then
+					if not usedLive then
+						n = n + (live[id] or 0)
+						usedLive = true
+					end
+				else
+					n = addMap(n, row.backpack, id)
+					n = addMap(n, row.bags, id)
+				end
 				if type(row.bank) == "table" then
 					n = addMap(n, row.bank, id)
 					seen[key] = true
@@ -76,6 +148,7 @@ local function total(id)
 			end
 		end
 	end
+	if live and name and not usedLive then n = n + (live[id] or 0) end
 	return n
 end
 
@@ -118,13 +191,14 @@ local function addItem(id)
 	if listOpen then fillList() end
 end
 
--- Left-click in the bag window. The list being open, or Ctrl, is the add.
--- A normal click still picks the item up.
+-- Left-click in the bag window while the pick list is open adds this item.
+-- Ctrl-click is the game's item preview, so it is left alone. A normal click
+-- with the list closed still picks the item up.
 function ns.FarmWatchClick(btn)
 	if not on() or not btn or btn.empty then return false end
 	local ctrl = IsControlKeyDown()
 	if secret(ctrl) then ctrl = false end
-	if not listOpen and not ctrl then return false end
+	if ctrl or not listOpen then return false end
 	local bag = btn.bagID
 	if type(bag) ~= "number" and btn.GetParent and btn:GetParent() and btn:GetParent().GetID then
 		bag = btn:GetParent():GetID()
@@ -221,6 +295,8 @@ end
 paintWin = function()
 	if not on() then win:Hide() return end
 	local t = watched()
+	local live = readBags()
+	local name, realm = mine()
 	for i = 1, CAP do
 		local r = rows[i]
 		local id = t[i]
@@ -228,7 +304,7 @@ paintWin = function()
 			r.itemID = id
 			r.icon:SetTexture(itemIcon(id))
 			r.name:SetText(itemName(id))
-			r.count:SetText(total(id))
+			r.count:SetText(total(id, live, name, realm))
 			r:Show()
 		else
 			r.itemID = nil
@@ -420,22 +496,40 @@ end
 
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
+ev:RegisterEvent("BAG_UPDATE")
 ev:RegisterEvent("BAG_UPDATE_DELAYED")
+ev:RegisterEvent("LOOT_CLOSED")
 ev:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 ev:RegisterEvent("BANKFRAME_OPENED")
 ev:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
--- ItemCounts saves the bag and bank counts 0.3 s after a change, and the
--- window reads those saved counts. Redraw after that, once per burst.
-local waiting = false
-local function repaintSoon()
-	if waiting then return end
-	waiting = true
-	C_Timer.After(0.5, function()
-		waiting = false
-		if win:IsShown() then paintWin() end
-		if list:IsShown() then fillList() end
-	end)
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
+-- The bag count is often still hidden for a moment after loot or a fight.
+-- Redraw a few times so a later read can land. A second burst queues if
+-- more loot arrives while this one is running.
+local pending, again = false, false
+local function paintShown()
+	if win:IsShown() then paintWin() end
+	if list:IsShown() then fillList() end
 end
+local function repaintSoon()
+	if pending then again = true return end
+	pending = true
+	local delays = { 0.3, 0.8, 1.6, 3 }
+	for i, delay in ipairs(delays) do
+		local step = i
+		C_Timer.After(delay, function()
+			paintShown()
+			if step == #delays then
+				pending = false
+				if again then
+					again = false
+					repaintSoon()
+				end
+			end
+		end)
+	end
+end
+ns.BagCountsSaved = paintShown
 
 ev:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then

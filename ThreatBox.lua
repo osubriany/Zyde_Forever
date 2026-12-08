@@ -1,11 +1,11 @@
 -- Zyde_Forever: a threat table for the tank role.
--- Shown in a party or raid while your role is Tank. One row per mob you
--- have threat on:
+-- Shown in a party or raid while your role is Tank, including mid-fight.
+-- One row per mob you have any threat on (nameplates, bosses, your target):
 --   Mob | You | Next | % | 2nd | %
--- Only mobs the game will tell us about: nameplates, bosses, and your target.
--- In a dungeon the percents can be hidden from addon code. Each cell is its
--- own text, which is the only way those hidden numbers will show.
--- Drag the title to move it. Turn it off in /zyde.
+-- Closest to pulling off you at the top. In a dungeon the percents can be
+-- hidden from addon code. Each cell is its own text, which is the only way
+-- those hidden numbers will show.
+-- Drag the title to move it (out of combat). Turn it off in /zyde.
 
 local ADDON, ns = ...
 
@@ -139,6 +139,14 @@ header:SetScript("OnDragStop", function()
 	ZydeForeverDB = ZydeForeverDB or {}
 	ZydeForeverDB.threatPos = { point = point, x = x, y = y }
 end)
+header:SetScript("OnEnter", function(self)
+	GameTooltip:SetOwner(self, "ANCHOR_TOP")
+	GameTooltip:AddLine("Threat")
+	GameTooltip:AddLine("Every mob you have threat on.", 1, 1, 1, true)
+	GameTooltip:AddLine("Drag here to move (out of combat).", 0.7, 0.7, 0.7, true)
+	GameTooltip:Show()
+end)
+header:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 ---------------------------------------------------------------------------
 -- Who and what to list
@@ -345,8 +353,13 @@ local function lineFor(unit, others)
 		end
 	elseif status == 2 or status == 1 then
 		r, g, b = 1, 0.82, 0.2
-	elseif status == 0 then
+	elseif status == 0 or status == nil then
 		r, g, b = 1, 0.45, 0.38
+	end
+	-- Not fighting yet: dim, but the row is still a click.
+	local fighting = safe(UnitAffectingCombat, unit)
+	if not isSecret(fighting) and fighting == false then
+		r, g, b = 0.55, 0.52, 0.45
 	end
 	return cells, gap, r, g, b
 end
@@ -384,6 +397,7 @@ end
 
 -- One font string per cell. A dungeon hands back secret numbers, and those
 -- can be drawn but cannot be joined into one line of text.
+-- Rows stay ordinary frames so the list can open and change during a fight.
 local rowFrames = {}
 local function ensureRows()
 	if rowFrames[1] then return end

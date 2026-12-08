@@ -2,7 +2,7 @@
 ## Title: Zyde Forever
 ## Notes: Quality of life for WoW Forever: flat unit frames and nameplates, class reminders, a smarter quest tracker, rare announcer, map markers, vendor and AH advice, GearAdvisor gear upgrade scoring and a levelling route planner (/zyde, /ga, /lp).
 ## Author: Zyde
-## Version: 1.4.0
+## Version: 1.5.0
 ## SavedVariables: ZydeForeverDB, GearAdvisorDB, LevelPlannerDB
 ## SavedVariablesPerCharacter: LevelPlannerCharDB
 ## OptionalDeps: Questie, QuestieDB, TomTom, AHledger, Baganator
@@ -12,6 +12,7 @@
 Zyde_Forever.lua
 ChatArrows.lua
 ChatLook.lua
+InstantMessage.lua
 Presence.lua
 Gear.lua
 XP.lua
@@ -106,5 +107,6 @@ LevelPlanner\Auto.lua
 LevelPlanner\Why.lua
 
 ItemCounts.lua
+InventoryCsv.lua
 LootFeed.lua
 FarmTracker.lua

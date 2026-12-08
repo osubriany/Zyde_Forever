@@ -85,6 +85,83 @@ local function useMouse(frame, on)
 	end
 end
 
+-- Once a roll's item has been handed out, that toast is finished. The game
+-- keeps it (and the empty roll container) up until the timer ends.
+local function tuckContainer()
+	if #shownFrames() > 0 then return end
+	local box = GroupLootContainer
+	if not box then return end
+	if box:IsShown() then box:Hide() end
+	-- Moved rolls leave this container where it was, still taking clicks.
+	if ns.F("rollMove") and box.EnableMouse then box:EnableMouse(false) end
+end
+
+local function itemID(link)
+	link = secret(link) and nil or link
+	if type(link) ~= "string" then return nil end
+	return link:match("item:(%d+)")
+end
+
+local function hideRoll(frame)
+	if not frame or not frame.IsShown or not frame:IsShown() then return end
+	if GroupLootFrame_Remove then pcall(GroupLootFrame_Remove, frame) end
+	if frame:IsShown() then frame:Hide() end
+end
+
+local function hideRollsFor(id)
+	if not id then return end
+	local hid = false
+	for i = 1, frameCount() do
+		local frame = _G["GroupLootFrame" .. i]
+		local rollID = frame and frame.rollID
+		local link
+		if frame and frame:IsShown() and GetLootRollItemLink and not secret(rollID) then
+			link = GetLootRollItemLink(rollID)
+		end
+		if itemID(link) == id then
+			hideRoll(frame)
+			hid = true
+		end
+	end
+	if hid then tuckContainer() end
+end
+
+local function rollPattern(fmt)
+	if type(fmt) ~= "string" then return nil end
+	fmt = fmt:gsub("|HlootHistory:.-|h.-|h:?%s*", "")
+	local p = fmt:gsub("([%(%)%.%+%-%*%?%[%]%^%$])", "%%%1")
+	p = p:gsub("%%%d%$s", "(.+)"):gsub("%%s", "(.+)")
+	p = p:gsub("%%%d%$d", "(%%d+)"):gsub("%%d", "(%%d+)")
+	return "^" .. p
+end
+
+local donePatterns
+local function rollDone(msg)
+	if not donePatterns then
+		donePatterns = {}
+		local names = { "LOOT_ROLL_YOU_WON", "LOOT_ROLL_WON", "LOOT_ROLL_ALL_PASSED", "LOOT_ITEM", "LOOT_ITEM_MULTIPLE" }
+		for _, kind in ipairs({ "NEED", "GREED", "DE", "TRANSMOG" }) do
+			names[#names + 1] = "LOOT_ROLL_YOU_WON_NO_SPAM_" .. kind
+			names[#names + 1] = "LOOT_ROLL_WON_NO_SPAM_" .. kind
+		end
+		for _, name in ipairs(names) do
+			local p = rollPattern(_G[name])
+			if p then donePatterns[#donePatterns + 1] = p end
+		end
+	end
+	for _, p in ipairs(donePatterns) do
+		if msg:match(p) then return true end
+	end
+end
+
+local rollWatch = CreateFrame("Frame")
+rollWatch:RegisterEvent("CHAT_MSG_LOOT")
+rollWatch:SetScript("OnEvent", function(_, _, msg)
+	if secret(msg) or type(msg) ~= "string" then return end
+	if not rollDone(msg) then return end
+	hideRollsFor(msg:match("item:(%d+)"))
+end)
+
 local function arm(frame)
 	if not frame or armed[frame] or not frame.HookScript then return end
 	armed[frame] = true
@@ -122,7 +199,10 @@ local function arm(frame)
 		if ns.F("rollMove") then placeShown() end
 	end)
 	pcall(frame.HookScript, frame, "OnShow", function() C_Timer.After(0, placeShown) end)
-	pcall(frame.HookScript, frame, "OnHide", function() C_Timer.After(0, placeShown) end)
+	pcall(frame.HookScript, frame, "OnHide", function() C_Timer.After(0, function()
+		placeShown()
+		if #shownFrames() == 0 then tuckContainer() end
+	end) end)
 	-- The item icon is its own button, so a drag that starts there moves the roll too.
 	local icon = frame.IconFrame or frame.Icon
 	if icon and icon.RegisterForDrag and not icon.zydeRollDrag then
@@ -203,7 +283,10 @@ end
 
 ns.OnFeatureChanged(function(key)
 	if key ~= "rollMove" then return end
-	if not ns.F("rollMove") and mover then mover:Hide() end
+	if not ns.F("rollMove") then
+		if mover then mover:Hide() end
+		if GroupLootContainer and GroupLootContainer.EnableMouse then GroupLootContainer:EnableMouse(true) end
+	end
 	local on = ns.F("rollMove")
 	armAll()
 	for i = 1, frameCount() do

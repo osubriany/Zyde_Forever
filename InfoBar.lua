@@ -1,6 +1,6 @@
 -- Zyde_Forever: a small draggable bar.
 -- One line: where you are, gold, bag space, bank space, the reagent bag, thrown durability or ammo, then gear durability.
--- Travel opens a second line: steps, yards swum, yards ridden, and jumps.
+-- Travel opens a second line: steps, miles swum, miles ridden, and jumps.
 -- Mining, once that profession is learned, opens a line for each ore.
 -- Herbalism does the same for herbs. Both can be open at once, so the bar
 -- can be four lines. Counts are bags and bank. Ctrl+click a line pastes it.
@@ -257,7 +257,7 @@ bar:SetScript("OnEnter", function(self)
 	GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
 	GameTooltip:AddLine("Info bar", 1, 0.84, 0.35)
 	GameTooltip:AddLine("Where you are, gold, bag space, bank space, the reagent bag, ammo for a bow, gun, or throwing weapon, and gear durability.", 1, 1, 1, true)
-	GameTooltip:AddLine("Travel opens steps, yards swum, yards mounted, and jumps.", 1, 1, 1, true)
+	GameTooltip:AddLine("Travel opens steps, miles swum, miles mounted, and jumps.", 1, 1, 1, true)
 	GameTooltip:AddLine("Mining, once learned, opens a count of each ore in your bags and bank.", 1, 1, 1, true)
 	GameTooltip:AddLine("Herbs, once Herbalism is learned, does the same for herbs. Both can be open together.", 1, 1, 1, true)
 	GameTooltip:AddLine("Ctrl+click a line to paste it into chat.", 1, 1, 1, true)
@@ -558,13 +558,14 @@ local function rangedText()
 end
 
 ---------------------------------------------------------------------------
--- Steps, yards swum, mounted yards, and jumps, kept per character. The realm
+-- Steps, miles swum, miles mounted, and jumps, kept per character. The realm
 -- name is sometimes blank on this client, which used to start a second
 -- counter ("Name-" beside "Name-Realm") and look like a reset. One row per
 -- character name, and any older split rows are added in the first time.
 -- A step is 2 yards walked. The step count also shows that distance in miles
--- (1,760 yards). Swum yards are horizontal distance while
--- swimming. Mounted yards are the distance you ride (ground or flying mount).
+-- (1,760 yards). Swim and mount distance are stored in yards and shown in
+-- miles. Swim is horizontal distance while swimming. Mounted is the distance
+-- you ride (ground or flying mount).
 -- Taxi flights are not riding. A jump is leaving the ground. Presses while you
 -- are already in the air do not count.
 ---------------------------------------------------------------------------
@@ -809,8 +810,8 @@ local function update(full)
 	if expanded() then
 		local t = tally()
 		if show(steps, "Steps: " .. commas(t.steps) .. " (" .. milesText(t.steps * STEP_YARDS) .. ")") then changed = true end
-		if show(swum, "Swum: " .. commas(math.floor(t.swum)) .. " yd") then changed = true end
-		if show(ridden, "Mounted: " .. commas(math.floor(t.mounted)) .. " yd") then changed = true end
+		if show(swum, "Swum: " .. milesText(t.swum)) then changed = true end
+		if show(ridden, "Mounted: " .. milesText(t.mounted)) then changed = true end
 		if show(jumps, "Jumps: " .. commas(t.jumps)) then changed = true end
 	end
 	if changed then layout() end
@@ -921,11 +922,11 @@ end
 local function travelReport()
 	local t = tally()
 	if not t then return nil end
-	return ("Steps: %s (%s). Swum: %s yd. Mounted: %s yd. Jumps: %s."):format(
+	return ("Steps: %s (%s). Swum: %s. Mounted: %s. Jumps: %s."):format(
 		commas(math.floor(t.steps)),
 		milesText(t.steps * STEP_YARDS),
-		commas(math.floor(t.swum)),
-		commas(math.floor(t.mounted)),
+		milesText(t.swum),
+		milesText(t.mounted),
 		commas(math.floor(t.jumps))
 	)
 end

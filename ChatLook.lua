@@ -181,15 +181,20 @@ local function placeEditBox(cf, eb)
 	eb.zydePlacing = false
 end
 
--- Not typing: the input box is invisible and lets clicks through to the
--- tabs under it. The game's "IM" chat style keeps it on screen, faded to a
--- gray bar, which sat over the tab row.
+-- Not typing: the input box is invisible and sits behind the tab row.
+-- The game keeps that box on screen in the IM chat style and turns its
+-- mouse back on after each fade, which put an invisible bar over the tabs.
 local function quietEditBox(eb)
 	local typing = eb:HasFocus()
 	eb.zydeFading = true
 	eb:SetAlpha(typing and 1 or 0)
 	eb.zydeFading = false
+	eb.zydeMouse = true
 	eb:EnableMouse(typing)
+	if eb.SetMouseClickEnabled then eb:SetMouseClickEnabled(typing) end
+	eb.zydeMouse = false
+	local strata = typing and "DIALOG" or "BACKGROUND"
+	if eb:GetFrameStrata() ~= strata then pcall(eb.SetFrameStrata, eb, strata) end
 end
 
 local function skinFrame(cf)
@@ -216,11 +221,17 @@ local function skinFrame(cf)
 		p:SetPoint("TOPLEFT", 2, -2)
 		p:SetPoint("BOTTOMRIGHT", -2, 2)
 		eb.zydePanel = p
-		eb:SetFrameStrata("DIALOG")
 		placeEditBox(cf, eb)
 		-- The game re-anchors it now and then (chat style changes, docking).
 		hooksecurefunc(eb, "SetPoint", function(self)
 			if not self.zydePlacing then placeEditBox(cf, self) end
+		end)
+		hooksecurefunc(eb, "EnableMouse", function(self, enabled)
+			if self.zydeMouse or self:HasFocus() or not enabled then return end
+			self.zydeMouse = true
+			self:EnableMouse(false)
+			if self.SetMouseClickEnabled then self:SetMouseClickEnabled(false) end
+			self.zydeMouse = false
 		end)
 		eb:HookScript("OnEditFocusGained", quietEditBox)
 		eb:HookScript("OnEditFocusLost", quietEditBox)
