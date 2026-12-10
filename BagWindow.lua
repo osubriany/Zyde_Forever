@@ -124,11 +124,16 @@ local function togglePerma(id)
 end
 
 -- Bag order marks. Alt+right-click cycles them. The border is the level the
--- player picked, not quality or gear score: none, Keep, Useful, Important.
+-- player picked, not quality or gear score. Stored numbers stay put:
+-- 1 was Keep (lowest), 2 was Useful, 3 was Important, 4 was the sell mark.
+-- 5 is the new top. Click order climbs: purple, yellow, blue, red, black.
+-- Pack order is red, blue, yellow, purple, black, then everything else.
 local MARKS = {
-	{ name = "Keep", r = 0.72, g = 0.72, b = 0.76 },
-	{ name = "Useful", r = 1, g = 0.82, b = 0.25 },
-	{ name = "Important", r = 0.95, g = 0.28, b = 0.22 },
+	{ name = "Not as important", r = 0.64, g = 0.22, b = 0.95, cycle = 1, sort = 4 },
+	{ name = "Kinda important", r = 1, g = 0.86, b = 0.08, cycle = 2, sort = 3 },
+	{ name = "Important", r = 0.22, g = 0.45, b = 1, cycle = 3, sort = 2 },
+	{ name = "Sell", r = 0, g = 0, b = 0, cycle = 5, sort = 5, sell = true },
+	{ name = "Super important", r = 0.95, g = 0.08, b = 0.08, cycle = 4, sort = 1 },
 }
 local function markDB() db().bagMark = db().bagMark or {} return db().bagMark end
 function ns.BagMark(id)
@@ -138,12 +143,27 @@ function ns.BagMark(id)
 	return n
 end
 local function cycleMark(id)
-	local n = ns.BagMark(id) or 0
-	markDB()[id] = n >= #MARKS and nil or (n + 1)
+	local n = ns.BagMark(id)
+	local cur = n and MARKS[n] and MARKS[n].cycle or 0
+	local nxt, best
+	for i, m in ipairs(MARKS) do
+		if m.cycle > cur and (not best or m.cycle < best) then
+			nxt, best = i, m.cycle
+		end
+	end
+	markDB()[id] = nxt
 end
 local function markName(id)
 	local n = ns.BagMark(id)
 	return n and MARKS[n].name or "unmarked"
+end
+local function addMarkTip(id)
+	GameTooltip:AddLine("Alt+right-click: " .. markName(id), 0.6, 0.8, 1)
+	local n = ns.BagMark(id)
+	local m = n and MARKS[n]
+	if m and m.sell then
+		GameTooltip:AddLine("Sold at vendors until you clear this mark.", 0.85, 0.85, 0.85, true)
+	end
 end
 local function bagOrderOn() return ns.F and ns.F("bagOrder") end
 
@@ -978,7 +998,7 @@ function View:Button(i)
 			local parentId = parent and parent.GetID and parent:GetID()
 			local info = parentId and C_Container.GetContainerItemInfo(parentId, b:GetID())
 			local id = info and info.itemID
-			GameTooltip:AddLine("Alt+right-click: " .. markName(id), 0.6, 0.8, 1)
+			addMarkTip(id)
 			GameTooltip:AddLine("Alt+left-click: " .. (b.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
 		else
 			GameTooltip:AddLine("Alt-click: " .. (b.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
@@ -1046,7 +1066,7 @@ function View:Button(i)
 		if GameTooltip.SetBagItem then GameTooltip:SetBagItem(bag, slot) end
 		if bagOrderOn() then
 			local info = C_Container.GetContainerItemInfo(bag, slot)
-			GameTooltip:AddLine("Alt+right-click: " .. markName(info and info.itemID), 0.6, 0.8, 1)
+			addMarkTip(info and info.itemID)
 		end
 		GameTooltip:AddLine("Alt-click: " .. (owner.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
 		local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -1175,7 +1195,7 @@ function View:Button(i)
 			if bagOrderOn() then
 				local parent = btn:GetParent()
 				local info = parent and parent.GetID and C_Container.GetContainerItemInfo(parent:GetID(), btn:GetID())
-				GameTooltip:AddLine("Alt+right-click: " .. markName(info and info.itemID), 0.6, 0.8, 1)
+				addMarkTip(info and info.itemID)
 			end
 			GameTooltip:AddLine("Alt-click: " .. (btn.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
 			local info = C_Container.GetContainerItemInfo(btn:GetParent():GetID(), btn:GetID())
@@ -1412,12 +1432,14 @@ local function questUseSpell(bag, slot)
 end
 
 local function itemEquippable(id)
-	if ns.isSecret(id) or type(id) ~= "number" then return false end
+	if ns.isSecret(id) or type(id) ~= "number" then return nil end
 	local fn = (C_Item and C_Item.IsEquippableItem) or IsEquippableItem
-	if not fn then return false end
+	if not fn then return nil end
 	local v = ns.safe(fn, id)
-	-- Some builds return 1, not true. Either one means the item can be worn.
-	return v and not ns.isSecret(v) and true or false
+	-- nil means the item is not loaded yet. 1 and true both mean it can be worn.
+	if v == nil or ns.isSecret(v) then return nil end
+	if v == false or v == 0 then return false end
+	return true
 end
 
 -- The game's own bag button for this slot. Its right-click is UseContainerItem.
@@ -1583,9 +1605,22 @@ local function placeUse(b, active)
 		local q = questRecord(bag, slot)
 		local info = C_Container.GetContainerItemInfo(bag, slot)
 		local id = type(info) == "table" and info.itemID
-		if type(q) == "table" and q.isQuestItem and not q.isActive and itemEquippable(id) then
+		if type(q) == "table" and q.isQuestItem and not q.isActive and itemEquippable(id) == true then
 			wantQuest = true
 		end
+	end
+	if wantQuest then
+		-- A book such as A Mangled Journal is not gear. /use opens the quest.
+		-- The game-button path below is only for gear: /use would equip it,
+		-- and with the normal bags closed that button is hidden, so the click
+		-- did nothing. Unknown stays on the gear path until the item loads.
+		local info = C_Container.GetContainerItemInfo(bag, slot)
+		local id = type(info) == "table" and info.itemID
+		local worn = itemEquippable(id)
+		if worn == nil and type(id) == "number" and C_Item and C_Item.RequestLoadItemDataByID then
+			pcall(C_Item.RequestLoadItemDataByID, id)
+		end
+		if worn == false then wantQuest = false end
 	end
 	-- One path for a quest starter: click the game's own bag button.
 	-- Its right-click is UseContainerItem from Blizzard code, which starts
@@ -1836,7 +1871,7 @@ local function paintImportance(b, itemID)
 	end
 	if not b.impEdge then
 		b.impEdge = ns.newEdges(b, "OVERLAY", 6)
-		ns.placeEdges(b.impEdge, b, 0, 2)
+		ns.placeEdges(b.impEdge, b, 0, 4)
 	end
 	for _, t in ipairs(b.impEdge) do
 		t:SetColorTexture(m.r, m.g, m.b, 1)
@@ -1985,7 +2020,7 @@ function View:Layout()
 		local ordering = bagOrderOn() and (self.stackKey == "bags" or self.stackKey == "bank")
 		-- Sorted view: hide it when a click would free no slots.
 		-- Bag order does not sort by itself, so the button stays. A click
-		-- packs Important, then Useful, then Keep, then category order.
+		-- packs red, then blue, then yellow, then purple, then black, then category order.
 		if n > 0 then rb:SetText("Restack +" .. n) rb:Show()
 		elseif ordering then rb:SetText("Restack") rb:Show()
 		else rb:Hide() end
@@ -2621,7 +2656,7 @@ function specialMoves(bags)
 	return n
 end
 
--- Bag order Restack. Important, then Useful, then Keep, then the same category
+-- Bag order Restack. Red, then blue, then yellow, then purple, then black, then the same category
 -- order as the sorted bag view. Only an item the reagent bag will accept goes
 -- there, and only while it has room. Everything else packs from the backpack
 -- forward, so empty slots are the last slots and a later bag can be empty.
@@ -2660,8 +2695,9 @@ local function orderMove(bags, refused)
 			end
 		end
 	end
-	-- mark false is every item. A number is that mark (3 Important, 2 Useful,
-	-- 1 Keep). nil is unmarked, which keeps the old category order.
+	-- mark false is every item. A number is that mark. nil is unmarked, which
+	-- keeps the old category order. Pack order is each mark's sort field:
+	-- Important, Useful, Keep, Red, then unmarked.
 	local function inTier(it, mark)
 		if mark == false then return true end
 		local m = ns.BagMark(it.id)
@@ -2701,9 +2737,10 @@ local function orderMove(bags, refused)
 	end
 	local ordered = {}
 	if bagOrderOn() then
-		appendTier(ordered, 3)
-		appendTier(ordered, 2)
-		appendTier(ordered, 1)
+		local ranks = {}
+		for i = 1, #MARKS do ranks[i] = i end
+		table.sort(ranks, function(a, b) return MARKS[a].sort < MARKS[b].sort end)
+		for _, mark in ipairs(ranks) do appendTier(ordered, mark) end
 		appendTier(ordered, nil)
 	else
 		appendTier(ordered, false)
@@ -2901,20 +2938,30 @@ end
 
 ---------------------------------------------------------------------------
 -- Sell junk: grey items that sell, never Perma. By itself when a vendor
--- opens (feature "sellJunk"), or with the Sell junk button.
+-- opens (feature "sellJunk"), or with the Sell junk button. A black bag-order
+-- mark sells on its own the next time a vendor opens, feature or not.
 ---------------------------------------------------------------------------
 local selling = false
-local function sellJunk(quiet)
+local function sellJunk(quiet, grays)
+	if grays == nil then grays = true end
 	if selling or InCombatLockdown() or not (MerchantFrame and MerchantFrame:IsShown()) then return end
 	local queue = {}
 	for _, bag in ipairs(myBags()) do
 		for slot = 1, numSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
-			if info and info.itemID and (info.quality == 0 or ns.IsMarkedJunk(info.itemID)) and not info.hasNoValue and not info.isLocked
-				and not ns.IsPerma(info.itemID) then
-				local price = select(11, ns.safe(getInfoAny, info.hyperlink or info.itemID))
+			local id = info and info.itemID
+			local mark = id and ns.BagMark(id)
+			local sellMark = mark and MARKS[mark] and MARKS[mark].sell
+			local junk = false
+			if grays and id then
+				local q = info.quality
+				if not ns.isSecret(q) and q == 0 then junk = true
+				elseif ns.IsMarkedJunk(id) then junk = true end
+			end
+			if id and (sellMark or junk) and not info.hasNoValue and not info.isLocked and not ns.IsPerma(id) then
+				local price = select(11, ns.safe(getInfoAny, info.hyperlink or id))
 				if type(price) == "number" and not ns.isSecret(price) and price > 0 then
-					queue[#queue + 1] = { bag = bag, slot = slot, id = info.itemID, value = price * (info.stackCount or 1) }
+					queue[#queue + 1] = { bag = bag, slot = slot, id = id, mark = sellMark and true or false, value = price * (info.stackCount or 1) }
 				end
 			end
 		end
@@ -2924,19 +2971,23 @@ local function sellJunk(quiet)
 		return
 	end
 	selling = true
-	local i, sold, total = 0, 0, 0
+	local i, sold, total, soldMark = 0, 0, 0, false
 	local function step()
 		i = i + 1
 		local q = queue[i]
 		if not q or not (MerchantFrame and MerchantFrame:IsShown()) or InCombatLockdown() then
 			selling = false
-			if sold > 0 then print(P .. ("sold %d junk for %s"):format(sold, moneyText(total))) end
+			if sold > 0 then
+				local word = soldMark and (sold == 1 and "item" or "items") or "junk"
+				print(P .. ("sold %d %s for %s"):format(sold, word, moneyText(total)))
+			end
 			return
 		end
 		local info = C_Container.GetContainerItemInfo(q.bag, q.slot)
 		if info and info.itemID == q.id and not info.isLocked then
 			C_Container.UseContainerItem(q.bag, q.slot)
 			sold, total = sold + 1, total + q.value
+			if q.mark then soldMark = true end
 		end
 		C_Timer.After(0.15, step)
 	end
@@ -3159,7 +3210,7 @@ local function buildBags()
 		"Joins part stacks of the same item, and moves an item into the bag that holds it (your reagent bag, a quiver, a soul bag) when that bag has a free slot. The number is how many slots that frees. In bag order it stays on the bar and also packs items into the same category order as the sorted view.",
 		function() restack(shownBags()) end)
 	win.sellJunk = win.AddButton("Sell junk", 70, "Sell your junk",
-		"Sells every gray item, and everything you marked as junk, that's worth something (never Perma). Only at a vendor.",
+		"Sells every gray item, everything you marked as junk, and anything with a black bag-order mark, that's worth something (never Perma). Only at a vendor.",
 		function() sellJunk(false) end)
 
 	-- Junk bar: while you hold an item from your bags, a bar shows across the
@@ -4688,7 +4739,7 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 	end
 	-- Junk sells by itself at a vendor, bag window or not.
 	if event == "MERCHANT_SHOW" then
-		if ns.F("sellJunk") then C_Timer.After(0.3, function() sellJunk(true) end) end
+		C_Timer.After(0.3, function() sellJunk(true, ns.F("sellJunk") and true or false) end)
 		if bagsView then bagsView.win.sellJunk:Show() bagsView.win.Flow() end
 		return
 	end

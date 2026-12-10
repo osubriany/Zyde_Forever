@@ -300,19 +300,72 @@ local function applyWhisperStrings(on)
 	end
 end
 
+-- Guild, party, and the rest are built from these before they ever reach
+-- the chat window. Shortening them here keeps the tags short without
+-- standing in front of AddMessage.
+local CHANNEL_KEYS = {
+	"CHAT_GUILD_GET", "CHAT_OFFICER_GET",
+	"CHAT_PARTY_GET", "CHAT_PARTY_LEADER_GET", "CHAT_PARTY_GUIDE_GET",
+	"CHAT_RAID_GET", "CHAT_RAID_LEADER_GET", "CHAT_RAID_WARNING_GET",
+	"CHAT_INSTANCE_CHAT_GET", "CHAT_INSTANCE_CHAT_LEADER_GET",
+	"CHAT_SAY_GET", "CHAT_YELL_GET",
+	"CHAT_BATTLEGROUND_GET", "CHAT_BATTLEGROUND_LEADER_GET",
+}
+
+local function applyChannelStrings(on)
+	for _, key in ipairs(CHANNEL_KEYS) do
+		local value = _G[key]
+		if type(value) == "string" and not isSecret(value) and ORIG[key] == nil then
+			ORIG[key] = value
+		end
+		local base = ORIG[key]
+		if type(base) == "string" then
+			if on then
+				local ok, short = pcall(shorten, base)
+				if ok and type(short) == "string" then _G[key] = short end
+			else
+				_G[key] = base
+			end
+		end
+	end
+end
+
 local function hookAddMessage(cf)
-	if not cf or cf.zydeShortHooked or not cf.AddMessage then return end
+	if not cf or cf.zydeShortHooked or not cf.AddMessage or not hooksecurefunc then return end
 	-- The combat log window is left alone.
 	if cf == ChatFrame2 or (COMBATLOG and cf == COMBATLOG) then return end
 	cf.zydeShortHooked = true
-	local orig = cf.AddMessage
-	cf.AddMessage = function(self, text, ...)
-		if shortOn() and type(text) == "string" and not isSecret(text) then
-			local ok, out = pcall(shorten, text)
-			if ok then text = out end
+	-- The game draws through ScrollingMessageFrameSecureMixin.AddMessage, then
+	-- anyone watching. Replacing AddMessage and calling it back from here made
+	-- that draw tainted, so a secret line (your own echo is often one) never
+	-- appeared. hooksecurefunc lets the secure draw finish first.
+	hooksecurefunc(cf, "AddMessage", function(self, text, r, g, b, chatTypeID, accessID, lineID)
+		if self.zydeShortening or not shortOn() then return end
+		if isSecret(text) or type(text) ~= "string" then return end
+		if isSecret(r) or isSecret(g) or isSecret(b) then return end
+		if isSecret(chatTypeID) or isSecret(accessID) or isSecret(lineID) then return end
+		if type(lineID) ~= "number" then return end
+		local ok, out = pcall(shorten, text)
+		if not ok or type(out) ~= "string" or out == text then return end
+		if not self.RemoveMessagesByPredicate or not self.GetNumMessages then return end
+		local before = self:GetNumMessages()
+		if isSecret(before) or type(before) ~= "number" then return end
+		local removed = pcall(function()
+			self:RemoveMessagesByPredicate(function(msg, _, _, _, _, _, id)
+				if isSecret(msg) or isSecret(id) then return false end
+				return type(id) == "number" and id == lineID
+			end)
+		end)
+		if not removed then return end
+		local after = self:GetNumMessages()
+		if isSecret(after) or type(after) ~= "number" or after >= before then return end
+		self.zydeShortening = true
+		local added = pcall(self.AddMessage, self, out, r, g, b, chatTypeID, accessID, lineID)
+		if not added then
+			pcall(self.AddMessage, self, text, r, g, b, chatTypeID, accessID, lineID)
 		end
-		return orig(self, text, ...)
-	end
+		self.zydeShortening = false
+	end)
 end
 
 local function hookAll()
@@ -398,11 +451,15 @@ ev:SetScript("OnEvent", function(_, event)
 	skinAll()
 	hookAll()
 	applyWhisperStrings(shortOn())
+	applyChannelStrings(shortOn())
 	paintAllTabs()
 end)
 
 ns.OnFeatureChanged(function(key)
-	if key == "chatShort" then applyWhisperStrings(shortOn()) end
+	if key == "chatShort" then
+		applyWhisperStrings(shortOn())
+		applyChannelStrings(shortOn())
+	end
 	if key == "chatSkin" and skinOn() then skinAll() end
 	if key == "chatWhisper" and not whisperOn() then seen() end
 end)

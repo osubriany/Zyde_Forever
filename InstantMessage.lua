@@ -21,6 +21,7 @@ local FONT = "Fonts\\ARIALN.TTF"
 local selected
 local mode = "whisper"
 local followBottom = true
+local win
 local paint, applyLayout, pullGuildHistory
 local CHANNELS = {
 	party = { label = "Party", chat = "PARTY" },
@@ -151,6 +152,19 @@ local function addLine(full, text, outgoing)
 	if isSecret(text) or type(text) ~= "string" then return end
 	local key, chat = chatFor(full)
 	if not chat then return end
+	-- A send from this window is written down immediately. The server echo
+	-- of that same line just confirms it, so it is not added again.
+	if outgoing then
+		local now = time()
+		for i = #chat.lines, 1, -1 do
+			local line = chat.lines[i]
+			if type(line) ~= "table" or type(line.t) ~= "number" or now - line.t > 8 then break end
+			if line.echo and type(line.text) == "string" and line.text == text then
+				line.echo = nil
+				return key, chat
+			end
+		end
+	end
 	chat.lines[#chat.lines + 1] = { t = time(), out = outgoing and true or false, text = text }
 	while #chat.lines > MAX_LINES do table.remove(chat.lines, 1) end
 	chat.last = time()
@@ -169,6 +183,19 @@ local function isMe(name)
 	return false
 end
 
+local function takeEcho(chat, who, text)
+	local now = time()
+	for i = #chat.lines, 1, -1 do
+		local line = chat.lines[i]
+		if type(line) ~= "table" or type(line.t) ~= "number" or now - line.t > 8 then break end
+		if line.echo and type(line.who) == "string" and type(line.text) == "string" and line.who == who and line.text == text then
+			line.echo = nil
+			line.live = true
+			return true
+		end
+	end
+end
+
 local function addChannel(id, author, text)
 	if not on() or not CHANNELS[id] then return end
 	if isSecret(text) or type(text) ~= "string" or text == "" then return end
@@ -176,7 +203,15 @@ local function addChannel(id, author, text)
 	if type(author) ~= "string" or author == "" then return end
 	local chat = channelFor(id)
 	local mine = isMe(author)
-	chat.lines[#chat.lines + 1] = { t = time(), live = true, out = mine, who = mine and "You" or shortName(author), text = text }
+	local who = mine and "You" or shortName(author)
+	if takeEcho(chat, who, text) then
+		if win:IsShown() and mode == id and paint then
+			followBottom = true
+			paint()
+		end
+		return
+	end
+	chat.lines[#chat.lines + 1] = { t = time(), live = true, out = mine, who = who, text = text }
 	while #chat.lines > MAX_LINES do table.remove(chat.lines, 1) end
 	chat.last = time()
 	if win:IsShown() and mode == id then
@@ -748,7 +783,7 @@ end
 local captured = { guild = {}, officer = {} }
 
 local function captureFormatted(text, r, g, b)
-	if type(text) ~= "string" or text == "" or isSecret(text) then return end
+	if isSecret(text) or type(text) ~= "string" or text == "" then return end
 	local okKind, kind = pcall(kindOf, text, nil, r, g, b)
 	if not okKind or (kind ~= "guild" and kind ~= "officer") then return end
 	if kind == "officer" and not officerAllowed() then return end
@@ -777,13 +812,15 @@ local function hookChatFrames()
 	local windows = NUM_CHAT_WINDOWS or 10
 	for i = 1, windows do
 		local frame = _G["ChatFrame" .. i]
-		if frame and not frame.zydeIMHist and frame.AddMessage then
+		if frame and not frame.zydeIMHist and frame.AddMessage and hooksecurefunc then
 			frame.zydeIMHist = true
-			local orig = frame.AddMessage
-			frame.AddMessage = function(self, text, r, g, b, ...)
-				if on() then pcall(captureFormatted, text, r, g, b) end
-				return orig(self, text, r, g, b, ...)
-			end
+			-- Watch the line after the game has drawn it. Replacing AddMessage
+			-- and calling the original from here dropped secret echoes, so a
+			-- send could leave and never show in the chat window.
+			hooksecurefunc(frame, "AddMessage", function(self, text, r, g, b)
+				if self.zydeShortening or not on() then return end
+				pcall(captureFormatted, text, r, g, b)
+			end)
 		end
 	end
 end
@@ -830,51 +867,60 @@ pullGuildHistory = function()
 		shownHistory[id] = (#plain == 0) and hidden or {}
 		return plain
 	end
-	-- Keep speech, drop the notice lines, and put the newest message last.
-	-- A fresh read used to be appended under the live chat, so the bottom of
-	-- the window was "Changed Channel" instead of the new message.
-	local function lineTime(line)
-		local t = line and line.t
-		if type(t) == "number" and not isSecret(t) then return t end
-		return 0
+	-- The chat window is only a backfill for lines this log does not have yet.
+	-- Reading it again used to restamp those lines with "now" and sort the
+	-- whole log, so the same guild chat played a second time and out of order.
+	local function bodyOf(text)
+		if type(text) ~= "string" then return "" end
+		local found, speech = peelMark(text)
+		return plainText(speech), found
+	end
+	local function lineKey(who, text)
+		if type(who) == "string" and who:find("|", 1, true) then who = plainText(who) end
+		return (who or "") .. "\0" .. (bodyOf(text))
+	end
+	local function freshLine(line)
+		if type(line) ~= "table" or line.secret or isSecret(line.text) then return end
+		local copy = {
+			t = line.t, out = line.out, who = line.who, text = line.text,
+			mark = line.mark, live = line.live,
+		}
+		local body, found = bodyOf(copy.text)
+		if found and not copy.mark then copy.mark = found end
+		copy.text = body
+		if type(copy.who) == "string" and copy.who:find("|", 1, true) then
+			copy.who = plainText(copy.who)
+		end
+		unflip(copy)
+		if junkLine(copy) then return end
+		return copy
 	end
 	local function place(id, imported)
 		local chat = channelFor(id)
-		local seen, pool = {}, {}
-		local function push(line)
-			if type(line) ~= "table" or line.secret or isSecret(line.text) then return end
-			if type(line.text) == "string" then
-				local found, speech = peelMark(line.text)
-				if found and not line.mark then line.mark = found end
-				line.text = plainText(speech)
+		local fresh, need = {}, {}
+		for _, line in ipairs(imported) do
+			local copy = freshLine(line)
+			if copy then
+				fresh[#fresh + 1] = copy
+				local key = lineKey(copy.who, copy.text)
+				need[key] = (need[key] or 0) + 1
 			end
-			if type(line.who) == "string" and line.who:find("|", 1, true) then line.who = plainText(line.who) end
-			unflip(line)
-			if junkLine(line) then return end
-			local key = (line.who or "") .. "\0" .. (line.text or "")
-			local prev = seen[key]
-			if prev then
-				if lineTime(line) > lineTime(prev) then prev.t = line.t end
-				if line.live then prev.live = true end
-				if line.mark and not prev.mark then prev.mark = line.mark end
-				return
-			end
-			seen[key] = line
-			pool[#pool + 1] = line
 		end
-		for _, line in ipairs(chat.lines) do push(line) end
-		for _, line in ipairs(imported) do push(line) end
-		local order = {}
-		for i = 1, #pool do order[i] = i end
-		table.sort(order, function(i, j)
-			local ta, tb = lineTime(pool[i]), lineTime(pool[j])
-			if ta ~= tb then return ta < tb end
-			return i < j
-		end)
-		local nextLines = {}
-		for n = 1, #order do nextLines[n] = pool[order[n]] end
-		while #nextLines > MAX_LINES do table.remove(nextLines, 1) end
-		chat.lines = nextLines
+		-- Drop saved copies of those same lines, starting at the newest.
+		-- The chat window still has them in the order they were said.
+		local kept = {}
+		for i = #chat.lines, 1, -1 do
+			local line = chat.lines[i]
+			local key = type(line) == "table" and lineKey(line.who, line.text)
+			if key and (need[key] or 0) > 0 then
+				need[key] = need[key] - 1
+			else
+				table.insert(kept, 1, line)
+			end
+		end
+		for _, copy in ipairs(fresh) do kept[#kept + 1] = copy end
+		while #kept > MAX_LINES do table.remove(kept, 1) end
+		chat.lines = kept
 	end
 	place("guild", lastHistory(peelSecrets("guild", grouped.guild)))
 	place("officer", lastHistory(peelSecrets("officer", grouped.officer)))
@@ -886,7 +932,7 @@ hookChatFrames()
 ---------------------------------------------------------------------------
 -- The window
 ---------------------------------------------------------------------------
-local win = CreateFrame("Frame", "ZydeForeverIM", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+win = CreateFrame("Frame", "ZydeForeverIM", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
 win:SetSize(540, 380)
 win:SetFrameStrata("MEDIUM")
 win:SetClampedToScreen(true)
@@ -958,10 +1004,6 @@ local function setMode(id)
 	end
 	if applyLayout then applyLayout() end
 	if paint then paint() end
-	if (id == "guild" or id == "officer") and pullGuildHistory then
-		pcall(pullGuildHistory)
-		if paint then paint() end
-	end
 end
 
 local tabSpecs = {
@@ -1115,19 +1157,6 @@ local function paintMessages()
 	local view = chat and chat.lines or {}
 	if channel and #view == 0 and shownHistory[mode] and #shownHistory[mode] > 0 then
 		view = shownHistory[mode]
-	elseif channel and #view > 1 then
-		local order = {}
-		for i = 1, #view do order[i] = i end
-		table.sort(order, function(i, j)
-			local ta, tb = view[i].t, view[j].t
-			if type(ta) ~= "number" or isSecret(ta) then ta = 0 end
-			if type(tb) ~= "number" or isSecret(tb) then tb = 0 end
-			if ta ~= tb then return ta < tb end
-			return i < j
-		end)
-		local sorted = {}
-		for n = 1, #order do sorted[n] = view[order[n]] end
-		view = sorted
 	end
 	if not chat or #view == 0 then
 		local hr, hg, hb = chatColor(mode)
@@ -1362,7 +1391,6 @@ local function show()
 	applyLayout()
 	followBottom = true
 	win:Show()
-	if (mode == "guild" or mode == "officer") and pullGuildHistory then pcall(pullGuildHistory) end
 end
 
 local function sendChat(text, kind, target)
@@ -1376,15 +1404,37 @@ local function sendChat(text, kind, target)
 	return sent
 end
 
+local function rememberMine(id, text)
+	if not on() or not CHANNELS[id] then return end
+	if isSecret(text) or type(text) ~= "string" or text == "" then return end
+	local chat = channelFor(id)
+	chat.lines[#chat.lines + 1] = { t = time(), live = true, out = true, echo = true, who = "You", text = text }
+	while #chat.lines > MAX_LINES do table.remove(chat.lines, 1) end
+	chat.last = time()
+	if win:IsShown() and mode == id then
+		chat.unread = nil
+		followBottom = true
+		if paint then paint() end
+	end
+end
+
 local function sendCurrent()
 	local text = edit:GetText() or ""
 	text = text:match("^%s*(.-)%s*$") or ""
 	if text == "" then return end
+	-- This click is addon code. The client blocks that send during a fight,
+	-- and the call does not always report the failure, so the box used to
+	-- clear with nothing showing in chat. Keep the line until combat ends.
+	if InCombatLockdown and InCombatLockdown() then
+		print("|cff66ccffZyde_Forever|r: that waits until the fight ends. The line is still in the box.")
+		return
+	end
 	if mode ~= "whisper" then
 		if not sendChat(text, CHANNELS[mode].chat) then
 			print("|cff66ccffZyde_Forever|r: that did not send.")
 			return
 		end
+		rememberMine(mode, text)
 		edit:SetText("")
 		return
 	end
@@ -1395,6 +1445,15 @@ local function sendCurrent()
 	if not sendChat(text, "WHISPER", who) then
 		print("|cff66ccffZyde_Forever|r: that whisper did not send.")
 		return
+	end
+	local key, saved = addLine(who, text, true)
+	if saved then
+		local last = saved.lines[#saved.lines]
+		if last and last.text == text then last.echo = true end
+		if win:IsShown() and mode == "whisper" and selected == key then
+			followBottom = true
+			paint()
+		end
 	end
 	edit:SetText("")
 end
@@ -1449,12 +1508,9 @@ end
 ev:SetScript("OnEvent", function(_, event, text, author)
 	if event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
 		hookChatFrames()
-		if event == "PLAYER_LOGIN" and C_Timer and C_Timer.After then
-			C_Timer.After(1, pullGuildHistory)
-			C_Timer.After(3, pullGuildHistory)
-		elseif event == "PLAYER_ENTERING_WORLD" and C_Timer and C_Timer.After then
-			C_Timer.After(1, pullGuildHistory)
-		end
+		-- Login and /reload only. A later read of the chat window played the
+		-- same guild lines again.
+		if event == "PLAYER_LOGIN" then pullGuildHistory() end
 		return
 	end
 	if event == "GUILD_ROSTER_UPDATE" or event == "PLAYER_GUILD_UPDATE" then
