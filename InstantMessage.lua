@@ -5,7 +5,7 @@
 -- /zyde im opens it. /zyde im Name starts a chat with that person.
 -- A whisper is kept and marked. The window stays closed until you open it
 -- (/zyde im, or the Open messages key under Zyde Forever).
--- Tabs: whispers, party, guild, officer.
+-- Tabs: whispers, party, guild, officer, words.
 
 local _, ns = ...
 
@@ -36,6 +36,7 @@ local COLOR = {
 	party = { 0.67, 0.67, 1 },
 	guild = { 0.25, 1, 0.25 },
 	officer = { 0.65, 1, 0.70 },
+	words = { 1, 0.84, 0.35 },
 }
 
 local function chatColor(id)
@@ -183,6 +184,41 @@ local function isMe(name)
 	return false
 end
 
+-- Sounds are off until Message sounds is ticked. heard is this login only:
+-- the first whisper from someone is the louder chime. Later whispers are a
+-- short click. Party, guild, and officer do not chime. A special word plays
+-- a ping in a whisper or in those channels.
+local heard = {}
+local function wordList()
+	local im = store()
+	if type(im.words) ~= "table" then im.words = {} end
+	return im.words
+end
+local function ping(kind, text, key)
+	if not (ns.F and ns.F("imSound")) or not PlaySound then return end
+	local function tone(which)
+		local kit
+		if which == "new" then kit = (SOUNDKIT and SOUNDKIT.TELL_MESSAGE) or 3081
+		elseif which == "whisper" then kit = (SOUNDKIT and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON) or 856
+		else kit = (SOUNDKIT and SOUNDKIT.MAP_PING) or 3175
+		end
+		pcall(PlaySound, kit, "Master")
+	end
+	if type(text) == "string" then
+		local low = text:lower()
+		for _, w in ipairs(wordList()) do
+			if type(w) == "string" and w ~= "" and low:find(w:lower(), 1, true) then
+				tone("word")
+				break
+			end
+		end
+	end
+	if kind ~= "whisper" then return end
+	local fresh = key and not heard[key]
+	if key then heard[key] = true end
+	tone(fresh and "new" or "whisper")
+end
+
 local function takeEcho(chat, who, text)
 	local now = time()
 	for i = #chat.lines, 1, -1 do
@@ -218,6 +254,7 @@ local function addChannel(id, author, text)
 		chat.unread = nil
 		followBottom = true
 	else chat.unread = true end
+	if not mine then ping("channel", text) end
 	if win:IsShown() and paint then paint() end
 end
 
@@ -989,13 +1026,13 @@ local tabButtons = {}
 local function setMode(id)
 	followBottom = true
 	if id == "officer" and not officerAllowed() then id = "guild" end
-	if id ~= "whisper" and not CHANNELS[id] then id = "whisper" end
+	if id ~= "whisper" and id ~= "words" and not CHANNELS[id] then id = "whisper" end
 	mode = id
 	store().mode = id
-	if id ~= "whisper" then channelFor(id).unread = nil end
+	if CHANNELS[id] then channelFor(id).unread = nil end
 	for _, btn in ipairs(tabButtons) do
 		local onTab = btn.id == mode
-		local unread = btn.id ~= "whisper" and channelFor(btn.id).unread
+		local unread = CHANNELS[btn.id] and channelFor(btn.id).unread
 		local cr, cg, cb = chatColor(btn.id)
 		if not onTab and not unread then cr, cg, cb = cr * 0.6, cg * 0.6, cb * 0.6 end
 		btn.bg:SetColorTexture(onTab and 0.2 or 0.13, onTab and 0.2 or 0.13, onTab and 0.2 or 0.15, 1)
@@ -1011,6 +1048,7 @@ local tabSpecs = {
 	{ id = "party", label = "Party" },
 	{ id = "guild", label = "Guild" },
 	{ id = "officer", label = "Officer" },
+	{ id = "words", label = "Words" },
 }
 for i, spec in ipairs(tabSpecs) do
 	local b = CreateFrame("Button", nil, tabRow)
@@ -1139,14 +1177,71 @@ send:ClearAllPoints()
 send:SetPoint("BOTTOMRIGHT", 0, 2)
 send:SetSize(44, 18)
 
-local rows, lines = {}, {}
+local rows, lines, wordRows = {}, {}, {}
 
 local function selectedChat()
 	if not selected then return end
 	return store().chats[selected]
 end
 
+local function paintWords()
+	favBtn:Hide()
+	delBtn:Hide()
+	send.label:SetText("Add")
+	local cr, cg, cb = chatColor("words")
+	head:SetText("Special words")
+	head:SetTextColor(cr, cg, cb)
+	for _, fs in ipairs(lines) do fs:Hide() end
+	local words = wordList()
+	local width = msgScroll:GetWidth() - 10
+	if width < 40 then width = 40 end
+	if #words == 0 then
+		empty:SetText("Add a word below. When it shows up in a whisper, party, guild, or officer line, a sound plays. Click a word to remove it. Message sounds under Chat in /zyde turns the sounds on.")
+		empty:Show()
+		for _, row in ipairs(wordRows) do row:Hide() end
+		msgContent:SetHeight(1)
+		return
+	end
+	empty:Hide()
+	for i, word in ipairs(words) do
+		local row = wordRows[i]
+		if not row then
+			row = CreateFrame("Button", nil, msgContent)
+			row:SetHeight(ROW_H)
+			row.label = font(row:CreateFontString(nil, "OVERLAY"), 13)
+			row.label:SetPoint("LEFT", 4, 0)
+			row.label:SetPoint("RIGHT", -4, 0)
+			row.label:SetJustifyH("LEFT")
+			row.label:SetWordWrap(false)
+			row:SetScript("OnClick", function(self)
+				if type(self.index) ~= "number" then return end
+				table.remove(wordList(), self.index)
+				if paint then paint() end
+			end)
+			row:SetScript("OnEnter", function(self)
+				GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+				GameTooltip:AddLine("Click to remove", 1, 0.84, 0.35)
+				GameTooltip:Show()
+			end)
+			row:SetScript("OnLeave", function() GameTooltip:Hide() end)
+			wordRows[i] = row
+		end
+		row.index = i
+		row:ClearAllPoints()
+		row:SetPoint("TOPLEFT", 0, -((i - 1) * ROW_H))
+		row:SetPoint("RIGHT")
+		row.label:SetText(word)
+		row.label:SetTextColor(cr, cg, cb)
+		row:Show()
+	end
+	for i = #words + 1, #wordRows do wordRows[i]:Hide() end
+	msgContent:SetHeight(math.max(1, #words * ROW_H))
+end
+
 local function paintMessages()
+	if mode == "words" then paintWords() return end
+	send.label:SetText("Send")
+	for _, row in ipairs(wordRows) do row:Hide() end
 	local channel = mode ~= "whisper"
 	local chat = channel and channelFor(mode) or selectedChat()
 	local width = msgScroll:GetWidth() - 10
@@ -1350,7 +1445,7 @@ paint = function()
 	paintMessages()
 	for _, btn in ipairs(tabButtons) do
 		local onTab = btn.id == mode
-		local unread = btn.id ~= "whisper" and channelFor(btn.id).unread
+		local unread = CHANNELS[btn.id] and channelFor(btn.id).unread
 		if btn.id == "whisper" then
 			for _, chat in pairs(store().chats) do
 				if type(chat) == "table" and chat.unread then unread = true break end
@@ -1418,7 +1513,25 @@ local function rememberMine(id, text)
 	end
 end
 
+local function addWord()
+	local text = edit:GetText() or ""
+	text = text:match("^%s*(.-)%s*$") or ""
+	if text == "" or isSecret(text) then return end
+	local words = wordList()
+	local low = text:lower()
+	for _, w in ipairs(words) do
+		if type(w) == "string" and w:lower() == low then
+			edit:SetText("")
+			return
+		end
+	end
+	words[#words + 1] = text
+	edit:SetText("")
+	if mode == "words" and paint then paint() end
+end
+
 local function sendCurrent()
+	if mode == "words" then addWord() return end
 	local text = edit:GetText() or ""
 	text = text:match("^%s*(.-)%s*$") or ""
 	if text == "" then return end
@@ -1486,6 +1599,7 @@ local function note(full, text, outgoing)
 		return
 	end
 	-- Kept and marked. The window stays closed until you open it.
+	ping("whisper", text, key)
 	if win:IsShown() and mode == "whisper" and selected == key then
 		chat.unread = nil
 		followBottom = true
@@ -1583,7 +1697,7 @@ ns.IM = {
 		if win:IsShown() then win:Hide() return end
 		local saved = store().mode
 		if saved == "officer" and not officerAllowed() then saved = "guild" end
-		if saved == "whisper" or CHANNELS[saved] then mode = saved end
+		if saved == "whisper" or saved == "words" or CHANNELS[saved] then mode = saved end
 		show()
 		paint()
 	end,
