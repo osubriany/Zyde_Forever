@@ -1855,6 +1855,10 @@ end
 
 toggle:SetScript("OnClick", function(self)
 	if self.moved then self.moved = nil return end
+	if IsAltKeyDown() then
+		if ns.IM then ns.IM.Command("") end
+		return
+	end
 	if IsControlKeyDown() then
 		if ns.ToggleOptions then ns.ToggleOptions() end
 		return
@@ -1892,6 +1896,7 @@ toggle:SetScript("OnEnter", function(self)
 	GameTooltip:AddLine("Minimap buttons", GOLD[1], GOLD[2], GOLD[3])
 	GameTooltip:AddLine("Click to show the addon buttons gathered here.", 1, 1, 1, true)
 	GameTooltip:AddLine("Ctrl-click to open Zyde options.", 1, 1, 1, true)
+	GameTooltip:AddLine("Alt-click to open messages.", 1, 1, 1, true)
 	GameTooltip:AddLine("Drag around the minimap to move this.", 1, 1, 1, true)
 	local n = #collected
 	if n == 0 then

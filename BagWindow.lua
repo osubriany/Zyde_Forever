@@ -124,11 +124,16 @@ local function togglePerma(id)
 end
 
 -- Bag order marks. Alt+right-click cycles them. The border is the level the
--- player picked, not quality or gear score: none, Keep, Useful, Important.
+-- player picked, not quality or gear score. Stored numbers stay put:
+-- 1 was Keep (lowest), 2 was Useful, 3 was Important, 4 was the sell mark.
+-- 5 is the new top. Click order climbs: purple, yellow, blue, red, black.
+-- Pack order is red, blue, yellow, purple, black, then everything else.
 local MARKS = {
-	{ name = "Keep", r = 0.72, g = 0.72, b = 0.76 },
-	{ name = "Useful", r = 1, g = 0.82, b = 0.25 },
-	{ name = "Important", r = 0.95, g = 0.28, b = 0.22 },
+	{ name = "Not as important", r = 0.64, g = 0.22, b = 0.95, cycle = 1, sort = 4 },
+	{ name = "Kinda important", r = 1, g = 0.86, b = 0.08, cycle = 2, sort = 3 },
+	{ name = "Important", r = 0.22, g = 0.45, b = 1, cycle = 3, sort = 2 },
+	{ name = "Sell", r = 0, g = 0, b = 0, cycle = 5, sort = 5, sell = true },
+	{ name = "Super important", r = 0.95, g = 0.08, b = 0.08, cycle = 4, sort = 1 },
 }
 local function markDB() db().bagMark = db().bagMark or {} return db().bagMark end
 function ns.BagMark(id)
@@ -138,12 +143,27 @@ function ns.BagMark(id)
 	return n
 end
 local function cycleMark(id)
-	local n = ns.BagMark(id) or 0
-	markDB()[id] = n >= #MARKS and nil or (n + 1)
+	local n = ns.BagMark(id)
+	local cur = n and MARKS[n] and MARKS[n].cycle or 0
+	local nxt, best
+	for i, m in ipairs(MARKS) do
+		if m.cycle > cur and (not best or m.cycle < best) then
+			nxt, best = i, m.cycle
+		end
+	end
+	markDB()[id] = nxt
 end
 local function markName(id)
 	local n = ns.BagMark(id)
 	return n and MARKS[n].name or "unmarked"
+end
+local function addMarkTip(id)
+	GameTooltip:AddLine("Alt+right-click: " .. markName(id), 0.6, 0.8, 1)
+	local n = ns.BagMark(id)
+	local m = n and MARKS[n]
+	if m and m.sell then
+		GameTooltip:AddLine("Sold at vendors until you clear this mark.", 0.85, 0.85, 0.85, true)
+	end
 end
 local function bagOrderOn() return ns.F and ns.F("bagOrder") end
 
@@ -978,7 +998,7 @@ function View:Button(i)
 			local parentId = parent and parent.GetID and parent:GetID()
 			local info = parentId and C_Container.GetContainerItemInfo(parentId, b:GetID())
 			local id = info and info.itemID
-			GameTooltip:AddLine("Alt+right-click: " .. markName(id), 0.6, 0.8, 1)
+			addMarkTip(id)
 			GameTooltip:AddLine("Alt+left-click: " .. (b.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
 		else
 			GameTooltip:AddLine("Alt-click: " .. (b.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
@@ -1046,7 +1066,7 @@ function View:Button(i)
 		if GameTooltip.SetBagItem then GameTooltip:SetBagItem(bag, slot) end
 		if bagOrderOn() then
 			local info = C_Container.GetContainerItemInfo(bag, slot)
-			GameTooltip:AddLine("Alt+right-click: " .. markName(info and info.itemID), 0.6, 0.8, 1)
+			addMarkTip(info and info.itemID)
 		end
 		GameTooltip:AddLine("Alt-click: " .. (owner.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
 		local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -1147,7 +1167,8 @@ function View:Button(i)
 			end
 			local aimingNow = button == "LeftButton" and SpellCanTargetItem and SpellCanTargetItem()
 			if aimingNow and InCombatLockdown() then return end
-			-- Farm tracker. The wheel being open, or Ctrl, adds this item.
+			-- Farm tracker. The pick list being open adds this item. Ctrl-click
+			-- stays the game's item preview.
 			-- No new file-level local: the handler lives in FarmTracker.lua.
 			if button == "LeftButton" and ns.FarmWatchClick and ns.FarmWatchClick(self) then return end
 			return origClick(self, button, ...)
@@ -1174,7 +1195,7 @@ function View:Button(i)
 			if bagOrderOn() then
 				local parent = btn:GetParent()
 				local info = parent and parent.GetID and C_Container.GetContainerItemInfo(parent:GetID(), btn:GetID())
-				GameTooltip:AddLine("Alt+right-click: " .. markName(info and info.itemID), 0.6, 0.8, 1)
+				addMarkTip(info and info.itemID)
 			end
 			GameTooltip:AddLine("Alt-click: " .. (btn.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
 			local info = C_Container.GetContainerItemInfo(btn:GetParent():GetID(), btn:GetID())
@@ -1411,12 +1432,14 @@ local function questUseSpell(bag, slot)
 end
 
 local function itemEquippable(id)
-	if ns.isSecret(id) or type(id) ~= "number" then return false end
+	if ns.isSecret(id) or type(id) ~= "number" then return nil end
 	local fn = (C_Item and C_Item.IsEquippableItem) or IsEquippableItem
-	if not fn then return false end
+	if not fn then return nil end
 	local v = ns.safe(fn, id)
-	-- Some builds return 1, not true. Either one means the item can be worn.
-	return v and not ns.isSecret(v) and true or false
+	-- nil means the item is not loaded yet. 1 and true both mean it can be worn.
+	if v == nil or ns.isSecret(v) then return nil end
+	if v == false or v == 0 then return false end
+	return true
 end
 
 -- The game's own bag button for this slot. Its right-click is UseContainerItem.
@@ -1445,6 +1468,15 @@ local function muteMouse(f)
 	if f.SetMouseMotionEnabled then f:SetMouseMotionEnabled(false) end
 end
 local function muteTree(f, depth)
+	-- The purchase button opens the confirm that calls PurchaseBankTab.
+	-- Muting it, or opening that confirm from here, makes the game block the buy.
+	if f then
+		local panel = _G.BankFrame and _G.BankFrame.BankPanel
+		-- PurchaseTab is the button that opens CONFIRM_BUY_BANK_TAB. Muting it
+		-- taints that confirm, and PurchaseBankTab is then blocked.
+		local purchase = (panel and (panel.PurchaseTab or panel.PurchaseButton)) or _G.BankFramePurchaseButton
+		if purchase and f == purchase then return end
+	end
 	muteMouse(f)
 	if not f or not f.GetChildren or (depth or 0) > 6 then return end
 	for _, child in ipairs({ f:GetChildren() }) do muteTree(child, (depth or 0) + 1) end
@@ -1477,6 +1509,13 @@ local function placeUse(b, active)
 	end
 	local left, top = b:GetLeft(), b:GetTop()
 	if ns.isSecret(left) or ns.isSecret(top) or type(left) ~= "number" or type(top) ~= "number" then return end
+	-- GetLeft is in this slot's scale. The use layer is on UIParent, which can
+	-- differ, and then the click sits off the icon.
+	local scale, parentScale = b:GetEffectiveScale(), UIParent:GetEffectiveScale()
+	if type(scale) ~= "number" or type(parentScale) ~= "number" or parentScale <= 0 or ns.isSecret(scale) then
+		scale, parentScale = 1, 1
+	end
+	left, top = left * scale / parentScale, top * scale / parentScale
 	-- Screen position on the use layer. The button is not a child of the bag
 	-- window: that protected the window, and the bags would not open.
 	if use.lx ~= left or use.ly ~= top then
@@ -1566,9 +1605,22 @@ local function placeUse(b, active)
 		local q = questRecord(bag, slot)
 		local info = C_Container.GetContainerItemInfo(bag, slot)
 		local id = type(info) == "table" and info.itemID
-		if type(q) == "table" and q.isQuestItem and not q.isActive and itemEquippable(id) then
+		if type(q) == "table" and q.isQuestItem and not q.isActive and itemEquippable(id) == true then
 			wantQuest = true
 		end
+	end
+	if wantQuest then
+		-- A book such as A Mangled Journal is not gear. /use opens the quest.
+		-- The game-button path below is only for gear: /use would equip it,
+		-- and with the normal bags closed that button is hidden, so the click
+		-- did nothing. Unknown stays on the gear path until the item loads.
+		local info = C_Container.GetContainerItemInfo(bag, slot)
+		local id = type(info) == "table" and info.itemID
+		local worn = itemEquippable(id)
+		if worn == nil and type(id) == "number" and C_Item and C_Item.RequestLoadItemDataByID then
+			pcall(C_Item.RequestLoadItemDataByID, id)
+		end
+		if worn == false then wantQuest = false end
 	end
 	-- One path for a quest starter: click the game's own bag button.
 	-- Its right-click is UseContainerItem from Blizzard code, which starts
@@ -1745,10 +1797,14 @@ local function refreshUses()
 				if b.move and b.move:IsShown() then b.move:Hide() end
 			end
 		end
+		if ns.PlaceBankBuy then ns.PlaceBankBuy() end
 		return
 	end
 	local bankWin = _G.ZydeForeverBank
-	if bankWin and bankWin:IsShown() and _G.BankFrame then muteTree(_G.BankFrame, 0) end
+	if bankWin and bankWin:IsShown() and _G.BankFrame then
+		if ns.ParkGameBank then ns.ParkGameBank(true) end
+	end
+	if ns.PlaceBankBuy then ns.PlaceBankBuy() end
 	for _, v in pairs(views) do
 		local n = v.used or 0
 		local shown = v.win and v.win:IsShown()
@@ -1815,7 +1871,7 @@ local function paintImportance(b, itemID)
 	end
 	if not b.impEdge then
 		b.impEdge = ns.newEdges(b, "OVERLAY", 6)
-		ns.placeEdges(b.impEdge, b, 0, 2)
+		ns.placeEdges(b.impEdge, b, 0, 4)
 	end
 	for _, t in ipairs(b.impEdge) do
 		t:SetColorTexture(m.r, m.g, m.b, 1)
@@ -1964,7 +2020,7 @@ function View:Layout()
 		local ordering = bagOrderOn() and (self.stackKey == "bags" or self.stackKey == "bank")
 		-- Sorted view: hide it when a click would free no slots.
 		-- Bag order does not sort by itself, so the button stays. A click
-		-- packs Important, then Useful, then Keep, then category order.
+		-- packs red, then blue, then yellow, then purple, then black, then category order.
 		if n > 0 then rb:SetText("Restack +" .. n) rb:Show()
 		elseif ordering then rb:SetText("Restack") rb:Show()
 		else rb:Hide() end
@@ -2239,8 +2295,12 @@ function View:Place()
 	w:ClearAllPoints()
 	local p = db()[self.posKey]
 	if type(p) == "table" and type(p.x) == "number" and type(p.y) == "number" then
-		w:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMLEFT", p.x, p.y)
-		return
+		local sw, sh = UIParent:GetWidth(), UIParent:GetHeight()
+		local off = type(sw) == "number" and type(sh) == "number" and (p.x < 60 or p.y < 40 or p.x > sw + 20 or p.y > sh + 20)
+		if not off then
+			w:SetPoint("BOTTOMRIGHT", UIParent, "BOTTOMLEFT", p.x, p.y)
+			return
+		end
 	end
 	-- Not bag order, and there is no bank-docking checkbox. Until a drag
 	-- saves bankPos, the bank sits left of the bags, tops aligned, 8px away.
@@ -2596,7 +2656,7 @@ function specialMoves(bags)
 	return n
 end
 
--- Bag order Restack. Important, then Useful, then Keep, then the same category
+-- Bag order Restack. Red, then blue, then yellow, then purple, then black, then the same category
 -- order as the sorted bag view. Only an item the reagent bag will accept goes
 -- there, and only while it has room. Everything else packs from the backpack
 -- forward, so empty slots are the last slots and a later bag can be empty.
@@ -2635,8 +2695,9 @@ local function orderMove(bags, refused)
 			end
 		end
 	end
-	-- mark false is every item. A number is that mark (3 Important, 2 Useful,
-	-- 1 Keep). nil is unmarked, which keeps the old category order.
+	-- mark false is every item. A number is that mark. nil is unmarked, which
+	-- keeps the old category order. Pack order is each mark's sort field:
+	-- Important, Useful, Keep, Red, then unmarked.
 	local function inTier(it, mark)
 		if mark == false then return true end
 		local m = ns.BagMark(it.id)
@@ -2676,9 +2737,10 @@ local function orderMove(bags, refused)
 	end
 	local ordered = {}
 	if bagOrderOn() then
-		appendTier(ordered, 3)
-		appendTier(ordered, 2)
-		appendTier(ordered, 1)
+		local ranks = {}
+		for i = 1, #MARKS do ranks[i] = i end
+		table.sort(ranks, function(a, b) return MARKS[a].sort < MARKS[b].sort end)
+		for _, mark in ipairs(ranks) do appendTier(ordered, mark) end
 		appendTier(ordered, nil)
 	else
 		appendTier(ordered, false)
@@ -2876,20 +2938,30 @@ end
 
 ---------------------------------------------------------------------------
 -- Sell junk: grey items that sell, never Perma. By itself when a vendor
--- opens (feature "sellJunk"), or with the Sell junk button.
+-- opens (feature "sellJunk"), or with the Sell junk button. A black bag-order
+-- mark sells on its own the next time a vendor opens, feature or not.
 ---------------------------------------------------------------------------
 local selling = false
-local function sellJunk(quiet)
+local function sellJunk(quiet, grays)
+	if grays == nil then grays = true end
 	if selling or InCombatLockdown() or not (MerchantFrame and MerchantFrame:IsShown()) then return end
 	local queue = {}
 	for _, bag in ipairs(myBags()) do
 		for slot = 1, numSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
-			if info and info.itemID and (info.quality == 0 or ns.IsMarkedJunk(info.itemID)) and not info.hasNoValue and not info.isLocked
-				and not ns.IsPerma(info.itemID) then
-				local price = select(11, ns.safe(getInfoAny, info.hyperlink or info.itemID))
+			local id = info and info.itemID
+			local mark = id and ns.BagMark(id)
+			local sellMark = mark and MARKS[mark] and MARKS[mark].sell
+			local junk = false
+			if grays and id then
+				local q = info.quality
+				if not ns.isSecret(q) and q == 0 then junk = true
+				elseif ns.IsMarkedJunk(id) then junk = true end
+			end
+			if id and (sellMark or junk) and not info.hasNoValue and not info.isLocked and not ns.IsPerma(id) then
+				local price = select(11, ns.safe(getInfoAny, info.hyperlink or id))
 				if type(price) == "number" and not ns.isSecret(price) and price > 0 then
-					queue[#queue + 1] = { bag = bag, slot = slot, id = info.itemID, value = price * (info.stackCount or 1) }
+					queue[#queue + 1] = { bag = bag, slot = slot, id = id, mark = sellMark and true or false, value = price * (info.stackCount or 1) }
 				end
 			end
 		end
@@ -2899,19 +2971,23 @@ local function sellJunk(quiet)
 		return
 	end
 	selling = true
-	local i, sold, total = 0, 0, 0
+	local i, sold, total, soldMark = 0, 0, 0, false
 	local function step()
 		i = i + 1
 		local q = queue[i]
 		if not q or not (MerchantFrame and MerchantFrame:IsShown()) or InCombatLockdown() then
 			selling = false
-			if sold > 0 then print(P .. ("sold %d junk for %s"):format(sold, moneyText(total))) end
+			if sold > 0 then
+				local word = soldMark and (sold == 1 and "item" or "items") or "junk"
+				print(P .. ("sold %d %s for %s"):format(sold, word, moneyText(total)))
+			end
 			return
 		end
 		local info = C_Container.GetContainerItemInfo(q.bag, q.slot)
 		if info and info.itemID == q.id and not info.isLocked then
 			C_Container.UseContainerItem(q.bag, q.slot)
 			sold, total = sold + 1, total + q.value
+			if q.mark then soldMark = true end
 		end
 		C_Timer.After(0.15, step)
 	end
@@ -3134,7 +3210,7 @@ local function buildBags()
 		"Joins part stacks of the same item, and moves an item into the bag that holds it (your reagent bag, a quiver, a soul bag) when that bag has a free slot. The number is how many slots that frees. In bag order it stays on the bar and also packs items into the same category order as the sorted view.",
 		function() restack(shownBags()) end)
 	win.sellJunk = win.AddButton("Sell junk", 70, "Sell your junk",
-		"Sells every gray item, and everything you marked as junk, that's worth something (never Perma). Only at a vendor.",
+		"Sells every gray item, everything you marked as junk, and anything with a black bag-order mark, that's worth something (never Perma). Only at a vendor.",
 		function() sellJunk(false) end)
 
 	-- Junk bar: while you hold an item from your bags, a bar shows across the
@@ -3349,25 +3425,74 @@ end
 -- this window is your bank bags or tabs, and the button that buys the next one.
 ---------------------------------------------------------------------------
 local gameBankShown = false
+local bankOpening = false
+local bankBagsShown
 local function bankFrame() return _G.BankFrame end
 
-local function tuckGameBank(tuck)
+-- The button that opens the buy confirm. On this client that is
+-- BankPanel.PurchaseButton (BankFramePurchaseButton). Its click shows
+-- CONFIRM_BUY_BANK_TAB, and Yes calls C_Bank.PurchaseBankTab. Addon code
+-- cannot call PurchaseBankTab itself. PurchaseTab is only the tab selector;
+-- clicking that shows nothing on screen.
+local function isClickButton(f)
+	if not f or not f.Click or not f.GetObjectType then return false end
+	local kind = f:GetObjectType()
+	return kind == "Button" or kind == "CheckButton"
+end
+local function purchaseButton()
+	local panel = BankFrame and BankFrame.BankPanel
+	local prompt = panel and panel.PurchasePrompt
+	local prompted = prompt and prompt.TabCostFrame and prompt.TabCostFrame.PurchaseButton
+	if isClickButton(prompted) then return prompted end
+	if prompt and isClickButton(prompt.PurchaseButton) then return prompt.PurchaseButton end
+	local live = panel and panel.PurchaseButton
+	if isClickButton(live) then return live end
+	local classic = _G.BankFramePurchaseButton
+	if isClickButton(classic) then return classic end
+end
+
+-- The purchase button ignores a click while this frame is faded. It has to
+-- stay shown, at alpha 1, off the screen. Fading it is what made the + show
+-- a price and then do nothing.
+function ns.ParkGameBank(park)
 	local f = bankFrame()
 	if not f or InCombatLockdown() then return end
-	if tuck then
-		-- Stay shown. The game's right-click only moves an item when this frame's
-		-- bank page is still shown. Scaling it away makes that click do nothing.
-		-- Mouse is off so the invisible page does not take the click itself.
-		f:SetAlpha(0)
-		f:SetScale(1)
-		muteTree(f, 0)
-	else
+	f:SetScale(1)
+	if not park then
 		f:SetAlpha(1)
-		f:SetScale(1)
+		if f.zydeHome then
+			f:ClearAllPoints()
+			f:SetPoint(unpack(f.zydeHome))
+		end
 		if f.EnableMouse then f:EnableMouse(true) end
 		if f.SetMouseClickEnabled then f:SetMouseClickEnabled(true) end
 		if f.SetMouseMotionEnabled then f:SetMouseMotionEnabled(true) end
+		if ns.HideStrayBankFrames then ns.HideStrayBankFrames(false) end
+		return
 	end
+	if f.SetClampedToScreen then f:SetClampedToScreen(false) end
+	f:SetAlpha(1)
+	local left = f:GetLeft()
+	if not f.zydeHome and f.GetNumPoints and f:GetNumPoints() > 0 then
+		local p, rel, rp, x, y = f:GetPoint(1)
+		if type(p) == "string" and type(x) == "number" and type(y) == "number" then
+			f.zydeHome = { p, rel or UIParent, rp or p, x, y }
+		end
+	end
+	local sw = UIParent:GetWidth()
+	if type(sw) ~= "number" then sw = 2000 end
+	-- Already parked to the right of the screen. Moving it again every frame
+	-- fights the click that buys the slot.
+	if type(left) ~= "number" or (left > -200 and left < sw + 200) then
+		f:ClearAllPoints()
+		f:SetPoint("TOPLEFT", UIParent, "BOTTOMRIGHT", 4000, 4000)
+	end
+	muteTree(f, 0)
+	if ns.HideStrayBankFrames then ns.HideStrayBankFrames(true) end
+end
+
+local function tuckGameBank(tuck)
+	ns.ParkGameBank(tuck)
 end
 
 local function activeBankType()
@@ -3481,47 +3606,119 @@ local function bankSlotCost()
 	return slotCost
 end
 
+-- Classic bag slots still left to buy. A tab API that says "no" must not hide
+-- this: that path is a bank tab, and this button buys a bag slot.
+local function classicSlotRoom()
+	local maxn = NUM_BANKBAGSLOTS or 7
+	if type(maxn) ~= "number" or maxn < 1 then maxn = 7 end
+	if not GetNumBankSlots then return nil end
+	local n = GetNumBankSlots()
+	if ns.isSecret(n) then return nil end
+	return (tonumber(n) or 0) < maxn
+end
+
 local function canBuyBankSlot()
+	-- Unknown (a secret count, or no count yet) still shows the +. Hiding it
+	-- there left no way to buy the slot.
+	local room = classicSlotRoom()
+	if room ~= false then return true end
 	if C_Bank and C_Bank.HasMaxBankTabs then
 		local bankType = activeBankType()
 		if bankType ~= nil then
 			local ok, full = pcall(C_Bank.HasMaxBankTabs, bankType)
-			if ok and not ns.isSecret(full) then return not full end
+			if ok and not ns.isSecret(full) and full then return false end
 		end
 	end
 	if C_Bank and C_Bank.CanPurchaseBankTab then
 		local bankType = activeBankType()
-		if bankType == nil then return false end
-		if C_Bank.HasMaxBankTabs then
-			local full = C_Bank.HasMaxBankTabs(bankType)
-			if not ns.isSecret(full) and full then return false end
+		if bankType ~= nil then
+			local ok, can = pcall(C_Bank.CanPurchaseBankTab, bankType)
+			if ok and not ns.isSecret(can) and can then return true end
 		end
-		local ok, can = pcall(C_Bank.CanPurchaseBankTab, bankType)
-		if ok then return can and not ns.isSecret(can) and true or false end
 	end
-	local purchase = _G.BankFramePurchaseButton
-	if purchase then return purchase:IsShown() end
-	local maxn = NUM_BANKBAGSLOTS or 7
-	if type(maxn) ~= "number" then maxn = 7 end
-	local purchased = 0
-	if GetNumBankSlots then
-		local n = GetNumBankSlots()
-		if not ns.isSecret(n) then purchased = tonumber(n) or 0 end
-	end
-	return purchased < maxn and bankSlotCost() ~= nil
+	local purchase = purchaseButton()
+	if purchase and purchase.IsShown and purchase:IsShown() then return true end
+	if classicSlotRoom() == false then return false end
+	return bankSlotCost() ~= nil
 end
 
-local function buyBankSlot()
+-- The + sits on the game's purchase button's click. Opening the confirm, or
+-- calling PurchaseSlot, from this addon taints it, and PurchaseBankTab is
+-- then blocked. This only moves our click onto the game's button.
+function ns.PlaceBankBuy()
+	local function placeOver(cover, target)
+		if not cover or not target then return false end
+		local left, top = target:GetLeft(), target:GetTop()
+		if type(left) ~= "number" or type(top) ~= "number" or ns.isSecret(left) or ns.isSecret(top) then return false end
+		local scale, parentScale = target:GetEffectiveScale(), UIParent:GetEffectiveScale()
+		if type(scale) ~= "number" or type(parentScale) ~= "number" or parentScale <= 0 or ns.isSecret(scale) then return false end
+		local w, h = target:GetWidth(), target:GetHeight()
+		if type(w) ~= "number" or type(h) ~= "number" or ns.isSecret(w) or ns.isSecret(h) or w <= 0 or h <= 0 then
+			w, h = S, S
+		end
+		cover:ClearAllPoints()
+		cover:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left * scale / parentScale, top * scale / parentScale)
+		cover:SetSize(w, h)
+		return true
+	end
+	local win = _G.ZydeForeverBank
+	local buy = win and win.buySlot
+	local secure = win and win.buySecure
+	local guard = win and win.buyGuard
 	if InCombatLockdown() then return end
-	if C_Bank and C_Bank.CanPurchaseBankTab and StaticPopupDialogs and StaticPopupDialogs.CONFIRM_BUY_BANK_TAB and StaticPopup_Show then
-		StaticPopup_Show("CONFIRM_BUY_BANK_TAB", nil, nil, { bankType = activeBankType() })
+	local purchase = purchaseButton()
+	if guard then
+		local cover = win and win:IsShown() and purchase and purchase.IsShown and purchase:IsShown()
+		if cover and not ns.isSecret(cover) and placeOver(guard, purchase) then guard:Show() else guard:Hide() end
+	end
+	if not buy or not secure then return end
+	if not (win:IsShown() and buy:IsShown() and purchase) then
+		secure:Hide()
 		return
 	end
-	if StaticPopupDialogs and StaticPopupDialogs.CONFIRM_BUY_BANK_SLOT and StaticPopup_Show then
-		StaticPopup_Show("CONFIRM_BUY_BANK_SLOT")
+	-- The game button opens CONFIRM_BUY_BANK_TAB. It is often hidden, and a
+	-- click on a hidden button does nothing. PurchaseBankTab itself is blocked
+	-- from addon code. Show that button, then click it, from the secure handler
+	-- so the confirm stays the game's.
+	if buy.zydeDirectBuy then
+		secure:Hide()
 		return
 	end
-	if PurchaseSlot then PurchaseSlot() end
+	local bankType = activeBankType()
+	if bankType ~= nil and secure:GetAttribute("banktype") ~= bankType then
+		secure:SetAttribute("banktype", bankType)
+	end
+	-- A secure snippet cannot call Click(). Show the game button first, then
+	-- let this button's click action press it once it is visible.
+	pcall(function() secure:SetFrameRef("buy", purchase) end)
+	if SecureHandlerWrapScript and not secure.zydeBuyWrap then
+		local ok = pcall(SecureHandlerWrapScript, secure, "OnClick", secure, [[
+local b = self:GetFrameRef("buy")
+if not b then return end
+local t = self:GetAttribute("banktype")
+if t ~= nil then b:SetAttribute("overrideBankType", t) end
+local f = b
+for i = 1, 8 do
+ if not f then break end
+ if not f:IsShown() then f:Show() end
+ f = f:GetParent()
+end
+b:Enable()
+]])
+		if ok then secure.zydeBuyWrap = true end
+	end
+	if secure:GetAttribute("clickbutton1") ~= purchase then
+		secure:SetAttribute("type", "click")
+		secure:SetAttribute("type1", "click")
+		secure:SetAttribute("*type1", "click")
+		secure:SetAttribute("macrotext", nil)
+		secure:SetAttribute("macrotext1", nil)
+		secure:SetAttribute("*macrotext1", nil)
+		secure:SetAttribute("clickbutton", purchase)
+		secure:SetAttribute("clickbutton1", purchase)
+		secure:SetAttribute("*clickbutton1", purchase)
+	end
+	if placeOver(secure, buy) then secure:Show() else secure:Hide() end
 end
 
 -- The bag item sitting in a bank slot. A tab's own icon is often just the
@@ -3641,10 +3838,27 @@ function syncBankRow()
 			end
 			if buy.label then buy.label:Hide() end
 			if buy.costText then buy.costText:Hide() end
-			buy:ClearAllPoints()
-			buy:SetPoint("TOPLEFT", #ids * (CHIP_W + GAP), 0)
 			buy.cost = cost
 			buy.modern = tab and true or false
+			if buy.zydeDirectBuy and not InCombatLockdown() then
+				local bankType = activeBankType()
+				if bankType ~= nil then buy:SetAttribute("overrideBankType", bankType) end
+			end
+			-- The next chip on this row, lined up with the bag icons. The
+			-- title-bar spot sat apart from the bar.
+			local inset = (CHIP_W - S) / 2
+			local x = (bankBagsShown() and (#ids * (CHIP_W + GAP)) or 0) + inset
+			if bankBagsShown() then
+				buy:SetParent(win.bagRow)
+				buy:SetFrameLevel((win.bagRow:GetFrameLevel() or 1) + 5)
+				buy:ClearAllPoints()
+				buy:SetPoint("TOPLEFT", x, 0)
+			else
+				buy:SetParent(win)
+				buy:SetFrameLevel((win:GetFrameLevel() or 1) + 40)
+				buy:ClearAllPoints()
+				buy:SetPoint("TOPLEFT", PAD + x, -32)
+			end
 			buy:Show()
 		else
 			buy:Hide()
@@ -3665,7 +3879,7 @@ end
 
 -- Same default as the bag row on your bags: hidden until the button is on.
 -- Hidden extra bank bags leave the window. The main bank stays.
-local function bankBagsShown() return db().bankSlotsShown and true or false end
+function bankBagsShown() return db().bankSlotsShown and true or false end
 local function shownBankBags()
 	local list = bankBags()
 	if bankBagsShown() then return list end
@@ -3689,9 +3903,58 @@ local function buildBank()
 	win.bagRow:SetPoint("TOPLEFT", PAD, -32)
 	win.bagRow:SetSize(INNER_W, S)
 	win.bagSlots = {}
-	win.buySlot = CreateFrame("Button", nil, win.bagRow)
+	-- Blizzard's purchase button. A hardware click on it opens CONFIRM_BUY_BANK_TAB.
+	-- Calling PurchaseBankTab from this addon is blocked.
+	local madeBuy, buyBtn = pcall(CreateFrame, "Button", nil, win.bagRow, "BankPanelPurchaseButtonScriptTemplate")
+	if not madeBuy or not buyBtn then
+		buyBtn = CreateFrame("Button", nil, win.bagRow)
+	else
+		buyBtn.zydeDirectBuy = true
+	end
+	win.buySlot = buyBtn
 	win.buySlot:SetSize(S, S)
-	win.buySlot:RegisterForClicks("LeftButtonUp")
+	-- Used only when the purchase template is missing. A secure button over the
+	-- + clicks the game's purchase button. It is not a child of this window: a
+	-- secure child would protect the window.
+	local made, secureBtn = pcall(CreateFrame, "Button", "ZydeForeverBankBuy", UIParent, "SecureActionButtonTemplate,SecureHandlerBaseTemplate")
+	if not made or not secureBtn then
+		secureBtn = _G.ZydeForeverBankBuy or CreateFrame("Button", "ZydeForeverBankBuy", UIParent, "SecureActionButtonTemplate")
+	end
+	win.buySecure = secureBtn
+	win.buySecure:SetSize(S, S)
+	win.buySecure:SetFrameStrata("TOOLTIP")
+	win.buySecure:SetFrameLevel(100)
+	win.buySecure:RegisterForClicks("LeftButtonUp")
+	win.buySecure:EnableMouse(true)
+	if win.buySecure.SetMouseClickEnabled then win.buySecure:SetMouseClickEnabled(true) end
+	if win.buySecure.SetMouseMotionEnabled then win.buySecure:SetMouseMotionEnabled(true) end
+	if win.buySecure.SetPropagateMouseClicks then win.buySecure:SetPropagateMouseClicks(false) end
+	local buyHlSecure = win.buySecure:CreateTexture(nil, "HIGHLIGHT")
+	buyHlSecure:SetAllPoints()
+	buyHlSecure:SetColorTexture(1, 1, 1, 0.15)
+	win.buySecure:SetScript("OnEnter", function()
+		local self = win.buySlot
+		GameTooltip:SetOwner(win.buySecure, "ANCHOR_BOTTOM")
+		GameTooltip:AddLine(self.modern and "Buy a bank tab" or "Buy a bank bag slot")
+		if self.cost then
+			GameTooltip:AddLine("Costs " .. moneyText(self.cost), 1, 1, 1)
+		end
+		if not self.modern then
+			GameTooltip:AddLine("The new slot starts empty. Drop a bag on it.", 0.6, 0.8, 1, true)
+		end
+		GameTooltip:Show()
+	end)
+	win.buySecure:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	win.buySecure:Hide()
+	-- The game's purchase button stays mouse-on (muting it taints the buy).
+	-- This cover sits on that invisible button so it does not take stray clicks.
+	win.buyGuard = CreateFrame("Frame", nil, UIParent)
+	-- Above the faded game bank, under this window, so it cannot eat the +.
+	win.buyGuard:SetFrameStrata("HIGH")
+	win.buyGuard:SetFrameLevel(10)
+	win.buyGuard:EnableMouse(true)
+	if win.buyGuard.SetToplevel then win.buyGuard:SetToplevel(true) end
+	win.buyGuard:Hide()
 	win.buySlot.bg = win.buySlot:CreateTexture(nil, "BACKGROUND")
 	win.buySlot.bg:SetPoint("TOPLEFT", -1, 1)
 	win.buySlot.bg:SetPoint("BOTTOMRIGHT", 1, -1)
@@ -3705,7 +3968,6 @@ local function buildBank()
 	local buyHl = win.buySlot:CreateTexture(nil, "HIGHLIGHT")
 	buyHl:SetAllPoints()
 	buyHl:SetColorTexture(1, 1, 1, 0.15)
-	win.buySlot:SetScript("OnClick", buyBankSlot)
 	win.buySlot:SetScript("OnEnter", function(self)
 		GameTooltip:SetOwner(self, "ANCHOR_BOTTOM")
 		GameTooltip:AddLine(self.modern and "Buy a bank tab" or "Buy a bank bag slot")
@@ -3718,6 +3980,16 @@ local function buildBank()
 		GameTooltip:Show()
 	end)
 	win.buySlot:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	-- The purchase template takes the click itself. Otherwise the secure button
+	-- over this one does, and this one must not keep the mouse.
+	if not win.buySlot.zydeDirectBuy then
+		win.buySlot:EnableMouse(false)
+		if win.buySlot.SetMouseClickEnabled then win.buySlot:SetMouseClickEnabled(false) end
+	else
+		win.buySlot:EnableMouse(true)
+		if win.buySlot.SetMouseClickEnabled then win.buySlot:SetMouseClickEnabled(true) end
+		win.buySlot:RegisterForClicks("LeftButtonUp")
+	end
 	win.buySlot:Hide()
 	v:PlaceContent()
 	local toggle = CreateFrame("Button", nil, win)
@@ -3739,17 +4011,25 @@ local function buildBank()
 		GameTooltip:Show()
 	end)
 	toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	win.bagToggle = toggle
 	win.title:SetWidth(INNER_W - 140 - 6 - 24 - 40 - 28)
 	win.restackBtn = win.AddButton("Restack", 80, "Restack",
 		"Joins part stacks, then packs the bank and its bags into the same category order as the sorted bags. A reagent bag only takes crafting reagents. Empty slots end up last. The number is how many slots joining stacks would free.",
 		function() restack(bankBags()) end)
 	win:SetScript("OnShow", function()
 		v:Place()
-		syncBankRow()
+		pcall(syncBankRow)
 		if v.dirty and not InCombatLockdown() then v:Layout() else v:Repaint() end
 	end)
 	-- Closing this window ends the bank visit, like closing the game's.
+	-- A hide during the open itself does not: something was closing this
+	-- window as the banker opened, and that also closed the visit.
 	win:SetScript("OnHide", function()
+		if not InCombatLockdown() then
+			if win.buySecure then win.buySecure:Hide() end
+			if win.buyGuard then win.buyGuard:Hide() end
+		end
+		if bankOpening then return end
 		if not gameBankShown and CloseBankFrame then pcall(CloseBankFrame) end
 	end)
 	return v
@@ -3770,6 +4050,37 @@ local function blizzFrames()
 		if f then list[#list + 1] = f end
 	end
 	return list
+end
+
+-- Bag windows the game opens for the bank itself. They are not this window's
+-- items, and they are not children of BankFrame, so fading that frame leaves
+-- them on screen.
+function ns.HideStrayBankFrames(hide)
+	local function fade(f)
+		if not f then return end
+		if hide then
+			if f.SetAlpha then f:SetAlpha(0) end
+			muteMouse(f)
+		elseif f.SetAlpha then
+			f:SetAlpha(1)
+		end
+	end
+	-- The combined bag window is where this client draws the bank tabs.
+	-- It is not a child of BankFrame, so fading BankFrame left it up.
+	fade(ContainerFrameCombinedBags)
+	local n = NUM_CONTAINER_FRAMES or 13
+	if type(n) ~= "number" or n < 13 then n = 13 end
+	for i = 1, n do
+		local f = _G["ContainerFrame" .. i]
+		if f then fade(f) end
+	end
+	local bank = _G.BankFrame
+	local panel = bank and bank.BankPanel
+	if hide and panel and panel.itemButtonPool and panel.itemButtonPool.EnumerateActive then
+		for item in panel.itemButtonPool:EnumerateActive() do
+			if item and item.SetAlpha then item:SetAlpha(0) end
+		end
+	end
 end
 
 local function blizzOpen()
@@ -4280,6 +4591,35 @@ local function install()
 		if type(_G[fn]) == "function" then hooksecurefunc(fn, sync) end
 	end
 	bagsView:Layout()
+	if BankFrame and not BankFrame.zydeOpenHook then
+		BankFrame.zydeOpenHook = true
+		BankFrame:HookScript("OnUpdate", function()
+			local win = _G.ZydeForeverBank
+			if win and win:IsShown() and ns.ParkGameBank then ns.ParkGameBank(true) end
+		end)
+		if UpdateUIPanelPositions then
+			hooksecurefunc("UpdateUIPanelPositions", function()
+				local win = _G.ZydeForeverBank
+				if win and win:IsShown() and ns.ParkGameBank then ns.ParkGameBank(true) end
+			end)
+		end
+		BankFrame:HookScript("OnShow", function()
+			if not bankView or InCombatLockdown() then return end
+			if bankView.win:IsShown() then return end
+			gameBankShown = false
+			bankOpening = true
+			tuckGameBank(true)
+			bankView.dirty = true
+			bankView.win:Show()
+			C_Timer.After(0.2, function()
+				bankOpening = false
+				if bankView and bankFrame() and bankFrame():IsShown() and not InCombatLockdown() then
+					bankView.win:Show()
+					syncBankRow()
+				end
+			end)
+		end)
+	end
 end
 
 function ns.OpenBankWindow()
@@ -4399,7 +4739,7 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 	end
 	-- Junk sells by itself at a vendor, bag window or not.
 	if event == "MERCHANT_SHOW" then
-		if ns.F("sellJunk") then C_Timer.After(0.3, function() sellJunk(true) end) end
+		C_Timer.After(0.3, function() sellJunk(true, ns.F("sellJunk") and true or false) end)
 		if bagsView then bagsView.win.sellJunk:Show() bagsView.win.Flow() end
 		return
 	end
@@ -4415,19 +4755,25 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 	if event == "BAG_UPDATE" or event == "BAG_UPDATE_DELAYED" or event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" then
 		markMoveStale()
 	end
-	if event == "BANK_TABS_CHANGED" or event == "PLAYER_MONEY" or event == "PLAYERBANKSLOTS_CHANGED" then
+	if event == "BANK_TABS_CHANGED" or event == "PLAYER_MONEY" or event == "PLAYERBANKSLOTS_CHANGED" or event == "PLAYERBANKBAGSLOTS_CHANGED" then
 		syncBankRow()
 	end
 	if event == "BANKFRAME_OPENED" then
 		gameBankShown = false
+		bankOpening = true
 		tuckGameBank(true)
 		bankView.dirty = true
 		bankView.win:Show()
 		syncBankRow()
-		C_Timer.After(0.25, function()
+		C_Timer.After(0.2, function()
+			bankOpening = false
+			if not bankView or InCombatLockdown() then return end
+			local live = bankFrame()
+			if not (live and live:IsShown()) then return end
 			tuckGameBank(true)
 			markMoveStale()
 			rememberBank()
+			bankView.win:Show()
 			syncBankRow()
 		end)
 		return

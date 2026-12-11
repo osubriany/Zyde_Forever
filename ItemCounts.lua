@@ -15,27 +15,48 @@ local function secret(v)
 	return ns.isSecret and ns.isSecret(v) or false
 end
 
+-- Second value is false when the game hid the slot count. A missing bag is
+-- zero slots and still readable.
 local function numSlots(bag)
-	if type(bag) ~= "number" or not (C_Container and C_Container.GetContainerNumSlots) then return 0 end
+	if type(bag) ~= "number" or not (C_Container and C_Container.GetContainerNumSlots) then return 0, true end
 	local ok, n = pcall(C_Container.GetContainerNumSlots, bag)
-	if not ok or secret(n) or type(n) ~= "number" or n < 0 then return 0 end
-	return n
+	if secret(n) then return 0, false end
+	if not ok or type(n) ~= "number" or n < 0 then return 0, true end
+	return n, true
 end
 
+-- False when a slot was hidden. Callers that save a count must keep the
+-- previous one instead of storing this partial read.
 local function addBag(bag, into)
-	local slots = numSlots(bag)
-	if slots <= 0 or not (C_Container and C_Container.GetContainerItemInfo) then return end
+	local slots, readable = numSlots(bag)
+	if not readable then return false end
+	if slots <= 0 or not (C_Container and C_Container.GetContainerItemInfo) then return true end
+	local complete = true
 	for slot = 1, slots do
 		local ok, info = pcall(C_Container.GetContainerItemInfo, bag, slot)
-		if ok and type(info) == "table" and not secret(info) then
+		if not ok or secret(info) then
+			complete = false
+		elseif type(info) == "table" then
 			local id = info.itemID
-			if type(id) == "number" and not secret(id) then
-				local n = info.stackCount
-				if secret(n) or type(n) ~= "number" or n < 1 then n = 1 end
-				into[id] = (into[id] or 0) + n
+			if secret(id) or secret(info.hyperlink) or secret(info.stackCount) then
+				complete = false
+			else
+				if type(id) ~= "number" and type(info.hyperlink) == "string" then
+					id = tonumber(info.hyperlink:match("item:(%d+)"))
+				end
+				local occupied = info.iconFileID or info.icon or info.hasLoot
+					or (type(info.stackCount) == "number" and info.stackCount > 0)
+				if type(id) ~= "number" then
+					if occupied then complete = false end
+				else
+					local n = info.stackCount
+					if type(n) ~= "number" or n < 1 then n = 1 end
+					into[id] = (into[id] or 0) + n
+				end
 			end
 		end
 	end
+	return complete
 end
 
 -- Bags other than the backpack. A reagent bag or keyring that is already
@@ -179,31 +200,58 @@ local function bankMemory(name)
 end
 
 local liveBp, liveBags, liveWorn = {}, {}, {}
+local liveBagsOk, liveWornOk = false, false
 local liveDirty = true
 
 local function ensureLive()
-	if not liveDirty then return liveBp, liveBags, liveWorn end
+	if not liveDirty then return liveBp, liveBags, liveWorn, liveBagsOk, liveWornOk end
 	liveDirty = false
 	liveBp, liveBags, liveWorn = {}, {}, {}
-	addBag(0, liveBp)
-	for _, bag in ipairs(otherBags()) do addBag(bag, liveBags) end
+	local bagsOk = addBag(0, liveBp) and true or false
+	for _, bag in ipairs(otherBags()) do
+		if not addBag(bag, liveBags) then bagsOk = false end
+	end
+	local wornOk = true
 	if GetInventoryItemID then
 		for _, slot in ipairs(wornSlots()) do
 			local ok, id = pcall(GetInventoryItemID, "player", slot)
-			if ok and type(id) == "number" and not secret(id) then
+			if secret(id) then wornOk = false
+			elseif ok and type(id) == "number" then
 				liveWorn[id] = (liveWorn[id] or 0) + 1
 			end
 		end
 	end
-	return liveBp, liveBags, liveWorn
+	liveBagsOk, liveWornOk = bagsOk, wornOk
+	return liveBp, liveBags, liveWorn, bagsOk, wornOk
 end
 
-local function scanCarried()
+local scanCarried
+local bagRetries = 0
+local function retryBags()
+	if bagRetries >= 8 then return end
+	bagRetries = bagRetries + 1
+	C_Timer.After(0.45, function()
+		liveDirty = true
+		scanCarried()
+	end)
+end
+
+scanCarried = function()
 	local name, realm, class = character()
 	local key = charKey(name, realm)
 	if not key then return end
+	-- A fight hides item ids. Saving that read drops the stack that just
+	-- dropped. Leave the last good count and read again after the fight.
+	if InCombatLockdown and InCombatLockdown() then
+		liveDirty = true
+		return
+	end
 	liveDirty = true
-	local bp, bags, worn = ensureLive()
+	local bp, bags, worn, bagsOk, wornOk = ensureLive()
+	if not bagsOk then
+		retryBags()
+		return
+	end
 	local row = accounts()[key]
 	if type(row) ~= "table" then
 		row = {}
@@ -214,8 +262,10 @@ local function scanCarried()
 	if class then row.class = class end
 	row.backpack = copyMap(bp)
 	row.bags = copyMap(bags)
-	row.worn = copyMap(worn)
+	if wornOk then row.worn = copyMap(worn) end
 	row.when = time()
+	bagRetries = 0
+	if ns.BagCountsSaved then ns.BagCountsSaved() end
 end
 
 local function bankOpen()
@@ -229,8 +279,11 @@ local function scanBank()
 	if not key then return end
 	local bags = bankBags()
 	if #bags == 0 then return end
-	local bank = {}
-	for _, bag in ipairs(bags) do addBag(bag, bank) end
+	local bank, complete = {}, true
+	for _, bag in ipairs(bags) do
+		if not addBag(bag, bank) then complete = false end
+	end
+	if not complete then return end
 	local row = accounts()[key]
 	if type(row) ~= "table" then
 		row = { name = name }
@@ -266,6 +319,22 @@ local function schedule(kind)
 	end)
 end
 
+-- One scan right as a fight ends often still sees a hidden slot, and a scan
+-- already queued would have swallowed this one. Read a few times.
+local combatWave = 0
+local function afterCombat()
+	combatWave = combatWave + 1
+	local wave = combatWave
+	bagRetries = 0
+	for _, delay in ipairs({ 0.2, 0.7, 1.5, 3 }) do
+		C_Timer.After(delay, function()
+			if wave ~= combatWave then return end
+			liveDirty = true
+			scanCarried()
+		end)
+	end
+end
+
 local ready = false
 local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_LOGIN")
@@ -274,9 +343,12 @@ ev:RegisterEvent("BAG_UPDATE_DELAYED")
 ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
 ev:RegisterEvent("BANKFRAME_OPENED")
 ev:RegisterEvent("PLAYERBANKSLOTS_CHANGED")
+ev:RegisterEvent("LOOT_CLOSED")
+ev:RegisterEvent("PLAYER_REGEN_ENABLED")
 ev:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" then ready = true end
 	if not ready then return end
+	if event == "PLAYER_REGEN_ENABLED" then afterCombat() return end
 	if event == "BANKFRAME_OPENED" or event == "PLAYERBANKSLOTS_CHANGED" then
 		schedule("bank")
 	end
@@ -314,9 +386,11 @@ end
 
 local function bankFor(name, row)
 	if bankOpen() and name == character() then
-		local bank = {}
-		for _, bag in ipairs(bankBags()) do addBag(bag, bank) end
-		return bank, true
+		local bank, complete = {}, true
+		for _, bag in ipairs(bankBags()) do
+			if not addBag(bag, bank) then complete = false end
+		end
+		if complete then return bank, true end
 	end
 	if type(row) == "table" and row.bankSeen and type(row.bank) == "table" then return row.bank, true end
 	-- bankSeen is still stored by name only. Once two realms have that name,

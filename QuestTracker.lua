@@ -10,7 +10,9 @@
 -- (falls back to the quest log's zone headings without Questie).
 -- Click a quest to follow it (like the game's own "..." button: map
 -- highlight); right-click opens it in the quest log. Shift-click pastes
--- the quest into chat. Shift-drag the title to move.
+-- the quest into chat. A quest that needs an item from your bags gets that
+-- item on the row: click it to use it, including during a fight. Shift-drag
+-- the title to move.
 
 local ADDON, ns = ...
 
@@ -271,7 +273,10 @@ title.line:SetPoint("BOTTOMLEFT", 6, 0)
 title.line:SetPoint("BOTTOMRIGHT", -40, 0)
 title.text:SetText("Quests")
 title:RegisterForDrag("LeftButton")
-title:SetScript("OnDragStart", function() if IsShiftKeyDown() then frame:StartMoving() end end)
+title:SetScript("OnDragStart", function()
+	if InCombatLockdown() then return end
+	if IsShiftKeyDown() then frame:StartMoving() end
+end)
 -- Always held by its top-right corner. (After a drag the game may anchor it by its bottom or centre;
 -- then each refresh grew it upward, which made room for more, and it kept growing on every click.)
 local function anchorTop(save)
@@ -370,12 +375,18 @@ local function updateBar()
 	bar:SetHeight(h)
 	bar:Show()
 end
+local placeShownItems -- (the use buttons sit above the list; scrolling moves them with it)
 local function scrollTo(v)
 	scroll:SetVerticalScroll(math.max(0, math.min(maxScroll(), v)))
 	updateBar()
+	if placeShownItems then placeShownItems() end
 end
 scroll:EnableMouseWheel(true)
-scroll:SetScript("OnMouseWheel", function(_, delta) scrollTo(scroll:GetVerticalScroll() - delta * 40) end)
+scroll:SetScript("OnMouseWheel", function(_, delta)
+	-- The item buttons are secure, so the list cannot scroll during a fight.
+	if InCombatLockdown() then return end
+	scrollTo(scroll:GetVerticalScroll() - delta * 40)
+end)
 
 -- How tall the list may be: down to near the bottom of the screen, or less.
 local function viewLimit()
@@ -649,8 +660,185 @@ local GROUPS = {
 	{ key = "other", label = "Other zones", color = { 0.7, 0.7, 0.7 }, foldByDefault = true },
 }
 
+-- True when the item has a Use effect. A quest item you only have to hold
+-- or turn in does not, so it gets no button.
+local function hasUse(link)
+	local id = type(link) == "string" and tonumber(link:match("item:(%d+)"))
+	local getSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
+	if not getSpell then return false end
+	if id and C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
+	local name = id and safe(getSpell, id)
+	if isSecret(name) then return false end
+	if type(name) == "string" and name ~= "" then return true end
+	name = safe(getSpell, link)
+	if isSecret(name) then return false end
+	return type(name) == "string" and name ~= ""
+end
+
+-- The item the quest log puts on its own tracker (a bomb, a disguise, a
+-- beacon). nil when this quest has none, or the item has no Use effect.
+-- showDone: keep it once the quest is finished, which is how the game
+-- treats a turn-in item that you still have to use.
+local function questSpecialItem(q)
+	local index = plain(q.index)
+	if C_QuestLog and C_QuestLog.GetLogIndexForQuestID then
+		local got = plain(safe(C_QuestLog.GetLogIndexForQuestID, q.questID))
+		if type(got) == "number" then index = got end
+	end
+	if type(index) ~= "number" or not GetQuestLogSpecialItemInfo then return end
+	local link, texture, charges, showDone = safe(GetQuestLogSpecialItemInfo, index)
+	if isSecret(link) or type(link) ~= "string" or link == "" or not hasUse(link) then return end
+	if isSecret(texture) then texture = nil end
+	if isSecret(charges) or type(charges) ~= "number" then charges = nil end
+	if isSecret(showDone) then showDone = false end
+	return { link = link, texture = texture, charges = charges, showDone = showDone and true or false, index = index }
+end
+
+local function updateItemCooldown(b)
+	if not b or not b.logIndex or not GetQuestLogSpecialItemCooldown or not b.cd then return end
+	local start, duration = safe(GetQuestLogSpecialItemCooldown, b.logIndex)
+	if isSecret(start) or isSecret(duration) or type(start) ~= "number" or type(duration) ~= "number" then return end
+	if start > 0 and duration > 0 then b.cd:SetCooldown(start, duration)
+	elseif b.cd.Clear then b.cd:Clear()
+	else b.cd:SetCooldown(0, 0) end
+end
+
+-- Secure and owned by the screen, not the row. A button on the row never
+-- receives the click: the quest line under it takes it, and this client
+-- uses an item on the mouse press, not the release. The list cannot be
+-- moved or scrolled during a fight, so the button stays on that quest.
+local itemSerial = 0
+local function createQuestItem()
+	itemSerial = itemSerial + 1
+	local b = CreateFrame("Button", "ZydeForeverQuestItem" .. itemSerial, UIParent, "SecureActionButtonTemplate")
+	b:SetSize(22, 22)
+	b:SetFrameStrata("MEDIUM")
+	b:SetFrameLevel(40)
+	b:RegisterForClicks("LeftButtonDown")
+	b:EnableMouse(true)
+	if b.SetMouseClickEnabled then b:SetMouseClickEnabled(true) end
+	b:SetAttribute("type", "item")
+	b:SetAttribute("type1", "item")
+	b:SetAttribute("*type1", "item")
+	b:SetHighlightTexture("Interface\\Buttons\\WHITE8X8")
+	local hl = b:GetHighlightTexture()
+	if hl then hl:SetVertexColor(1, 1, 1, 0.3) end
+	b.edge = b:CreateTexture(nil, "BACKGROUND")
+	b.edge:SetPoint("TOPLEFT", -1, 1)
+	b.edge:SetPoint("BOTTOMRIGHT", 1, -1)
+	b.edge:SetColorTexture(0, 0, 0, 0.95)
+	b.icon = b:CreateTexture(nil, "ARTWORK")
+	b.icon:SetAllPoints()
+	b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+	b.count = font(b:CreateFontString(nil, "OVERLAY"), 10)
+	b.count:SetPoint("BOTTOMRIGHT", 1, 0)
+	b.count:SetTextColor(1, 1, 1)
+	b.cd = CreateFrame("Cooldown", nil, b, "CooldownFrameTemplate")
+	b.cd:SetAllPoints()
+	if b.cd.SetDrawEdge then b.cd:SetDrawEdge(false) end
+	b:SetScript("OnEnter", function(self)
+		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+		local shown
+		if self.logIndex and GameTooltip.SetQuestLogSpecialItem then
+			shown = pcall(GameTooltip.SetQuestLogSpecialItem, GameTooltip, self.logIndex)
+		end
+		if not shown and self.link then shown = pcall(GameTooltip.SetHyperlink, GameTooltip, self.link) end
+		if not shown then GameTooltip:AddLine(self.link or "Quest item") end
+		GameTooltip:AddLine("Click to use.", 1, 1, 1)
+		GameTooltip:Show()
+	end)
+	b:SetScript("OnLeave", function() GameTooltip:Hide() end)
+	b.t = 0
+	b:SetScript("OnUpdate", function(self, elapsed)
+		self.t = self.t + elapsed
+		if self.t < 0.2 then return end
+		self.t = 0
+		updateItemCooldown(self)
+	end)
+	b:Hide()
+	return b
+end
+
+local function placeQuestItem(r)
+	local b = r.item
+	if not b or InCombatLockdown() or not b:IsShown() or not r:IsShown() then return end
+	local right, top = r:GetRight(), r:GetTop()
+	if not right or not top then return end
+	local scale = r:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	b:ClearAllPoints()
+	b:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", (right - 2) * scale, (top + 1) * scale)
+end
+
+placeShownItems = function()
+	if InCombatLockdown() then return end
+	for _, r in ipairs(rows) do
+		if r.item and r.item:IsShown() then placeQuestItem(r) end
+	end
+end
+
+local function applyItem(r, q)
+	local item = questSpecialItem(q)
+	local show = item and not (q.ready and not item.showDone)
+	local inset = show and -(Q(22) + 6) or -6
+	r.title:SetPoint("RIGHT", r, "RIGHT", inset, 0)
+	if not r.item then
+		if not show or InCombatLockdown() then return false end
+		r.item = createQuestItem()
+	end
+	if InCombatLockdown() then return r.item:IsShown() end
+	local b = r.item
+	if not show then b:Hide() return false end
+	b.logIndex = item.index
+	b.link = item.link
+	b.icon:SetTexture(item.texture or 134400)
+	if item.charges and item.charges > 1 then b.count:SetText(item.charges) b.count:Show() else b.count:Hide() end
+	b:SetSize(Q(22), Q(22))
+	b:SetAttribute("type", "item")
+	b:SetAttribute("type1", "item")
+	b:SetAttribute("*type1", "item")
+	b:SetAttribute("item", item.link)
+	b:SetAttribute("item1", item.link)
+	b:SetAttribute("*item1", item.link)
+	updateItemCooldown(b)
+	b:Show()
+	return true
+end
+
+-- During a fight the rows cannot be moved, so only the words change.
+local function paintQuestText()
+	local groups = readLog()
+	local byID = {}
+	for _, g in ipairs(GROUPS) do
+		for _, q in ipairs(groups[g.key]) do
+			if q.questID then byID[q.questID] = q end
+		end
+	end
+	local total = 0
+	for _, g in ipairs(GROUPS) do total = total + #groups[g.key] end
+	title.count:SetFormattedText("%d/%d", total, MAX_QUESTLOG_QUESTS or 20)
+	for _, r in ipairs(rows) do
+		local q = r:IsShown() and r.quest and byID[r.quest.questID]
+		if q then
+			r.quest = q
+			r.title:SetText(q.title or "")
+			local n = 0
+			for _, o in ipairs(q.objectives) do
+				if not o.done and not q.ready then
+					n = n + 1
+					local fs = r.lines[n]
+					if fs and fs:IsShown() then fs:SetText("- " .. o.text) end
+				end
+			end
+		end
+	end
+end
+
 refresh = function()
-	if not on() then frame:Hide() return end
+	if not on() then
+		if not InCombatLockdown() then frame:Hide() end
+		return
+	end
+	if InCombatLockdown() then paintQuestText() return end
 	local groups, total = readLog()
 	for _, g in ipairs(GROUPS) do
 		local mode = sortMode(g.key)
@@ -716,9 +904,11 @@ refresh = function()
 					r.badgeText:SetText((q.level and tostring(q.level) or "?") .. (q.elite and "+" or ""))
 					r.title:SetText(q.title)
 					r.badge:SetSize(Q(q.elite and 25 or 20), Q(13))
+					local hasItem = applyItem(r, q)
 					local ly, shown, lineH = -Q(15), 0, Q(12)
 					-- A fixed width, so a long objective wraps and its real height is known.
-					local lineW = Q(WIDTH) - 4 - (Q(20) + 16) - 4
+					-- The item sits on the right of the title, so the lines stop short of it.
+					local lineW = Q(WIDTH) - 4 - (Q(20) + 16) - 4 - (hasItem and Q(26) or 0)
 					for _, o in ipairs(q.objectives) do
 						if not o.done and not q.ready then
 							shown = shown + 1
@@ -738,6 +928,7 @@ refresh = function()
 					r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
 					r:SetPoint("RIGHT", content, "RIGHT", -4, 0) -- (room for the scroll bar)
 					r:Show()
+					if r.item and r.item:IsShown() then placeQuestItem(r) end
 					y = y - height
 				end
 			end
@@ -745,7 +936,10 @@ refresh = function()
 		end
 	end
 	for i = hi + 1, #heads do heads[i]:Hide() end
-	for i = ri + 1, #rows do rows[i]:Hide() end
+	for i = ri + 1, #rows do
+		rows[i]:Hide()
+		if rows[i].item then rows[i].item:Hide() end
+	end
 	local listH = math.max(1, -y)
 	content:SetHeight(listH)
 	local view = math.min(listH, viewLimit())
@@ -885,7 +1079,8 @@ ev:SetScript("OnEvent", function(_, event, name)
 		if not on() then return end
 		place()
 		for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "UNIT_QUEST_LOG_CHANGED", "ZONE_CHANGED_NEW_AREA",
-			"ZONE_CHANGED", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP", "SUPER_TRACKING_CHANGED" }) do
+			"ZONE_CHANGED", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP", "SUPER_TRACKING_CHANGED",
+			"GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }) do
 			pcall(ev.RegisterEvent, ev, e)
 		end
 		-- Re-sort as you move, so two quests of the same level stay nearest-first.
@@ -900,7 +1095,14 @@ end)
 
 ns.OnFeatureChanged(function(key)
 	if key ~= "questTracker" then return end
-	if on() then place() applyTrackerBg() hideBlizzard() refresh() else frame:Hide() end
+	if on() then
+		if not InCombatLockdown() then place() end
+		applyTrackerBg()
+		hideBlizzard()
+		refresh()
+	elseif not InCombatLockdown() then
+		frame:Hide()
+	end
 	if QuestieLoader then pcall(setQuestieTracker, on()) end
 end)
 

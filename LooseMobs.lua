@@ -22,7 +22,9 @@
 --
 -- Whether a mob is on you comes from your threat on it. When the game hides
 -- that (some dungeons), the mob's own target is used. When both are hidden,
--- the row stays plain: it still targets on click.
+-- the row stays plain: it still targets on click. Every row takes the click,
+-- loose or not. A fully clear button does not take clicks on this client, so
+-- each row keeps a solid plate under its colour.
 
 local _, ns = ...
 
@@ -142,6 +144,14 @@ for i = 1, SLOTS do
 	r:SetAttribute("macrotext", "")
 	r:RegisterForClicks("LeftButtonDown", "LeftButtonUp", "RightButtonDown", "RightButtonUp")
 	r.unit = unit
+	r:EnableMouse(true)
+	if r.SetMouseClickEnabled then r:SetMouseClickEnabled(true) end
+	r:SetFrameLevel(list:GetFrameLevel() + 20)
+	-- Under the colour. Idle and "on you" rows used to be fully clear, and
+	-- this client ignores a click on a button with no art.
+	r.plate = r:CreateTexture(nil, "BACKGROUND", nil, -8)
+	r.plate:SetAllPoints()
+	r.plate:SetColorTexture(0.07, 0.07, 0.08, 0.95)
 	r.bg = r:CreateTexture(nil, "BACKGROUND")
 	r.bg:SetAllPoints()
 	r.bg:SetColorTexture(0, 0, 0, 0)

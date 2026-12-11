@@ -195,7 +195,7 @@ end
 -- AHledger) is off when that addon isn't loaded.
 ---------------------------------------------------------------------------
 local FEATURES = {
-	{ key = "reminders", short = "icons beside you", label = "Reminder icons", desc = "A bar of icons beside you. Shift-drag it to move it. Ctrl+click it to switch between a column and a row. Alt+click it to cycle the size (-60%, -30%, normal, +30%, +60%). Size is also the option under this one. Battle Shout, Thunder Clap, Demoralizing Shout, being out of melee range, Eviscerate and Seal of Righteousness pulse. Warriors: in a fight, Battle Shout, Thunder Clap, Demoralizing Shout and being out of melee range. Also Overpower / Execute / Revenge / Victory Rush ready, Shield Block flashing when ready and counting down while it recharges, wrong stance, and Sunder stacks in Defensive Stance. Hunters: no Aspect, Cheetah or Pack on in combat, Hunter's Mark missing (solo), target too far or too close to shoot, Mongoose Bite ready, Mend Pet. Shamans: weapon imbue missing or running out, Lightning Shield missing or low, Earth Shock to interrupt, a totem out of range, no Ankh. Everyone: Well-Rested low, eat when Well Fed is down, use a Camp Tent when rested XP is under 5% and Boosted Rest is off, gear needs repair, low on food or water" },
+	{ key = "reminders", short = "icons beside you", label = "Reminder icons", desc = "A bar of icons beside you. Shift-drag it to move it. Ctrl+click it to switch between a column and a row. Alt+click it to cycle the size (-60%, -30%, normal, +30%, +60%). Size is also the option under this one. Battle Shout, Thunder Clap, Demoralizing Shout, being out of melee range, Eviscerate and Seal of Righteousness pulse. Warriors: in a fight, Battle Shout, Thunder Clap, Demoralizing Shout and being out of melee range. Also Overpower / Execute / Revenge / Victory Rush ready, Shield Block flashing when ready and counting down while it recharges, wrong stance, and Sunder stacks in Defensive Stance. Hunters: no Aspect, Cheetah or Pack on in combat, Hunter's Mark missing (solo), target too far or too close to shoot, Mongoose Bite ready, Mend Pet. Shamans: weapon imbue missing or running out, Lightning Shield missing or low, Earth Shock to interrupt, a totem out of range, no Ankh. Everyone: a timer on the Resting buff while you lie in the Cozy Sleeping Bag (each minute, full at 3), Well-Rested low, eat when Well Fed is down, use a Camp Tent when rested XP is under 5% and Boosted Rest is off, gear needs repair, low on food or water" },
 	{ key = "ammo", class = "HUNTER", short = "count, refill, warning", label = "Hunter ammo", desc = "Arrows or bullets left and how long they last (in the XP readout), a warning when you leave town low, and a Fill quiver button at ammo vendors (hunters)" },
 	{ key = "autoTrack", class = "HUNTER", short = "tracking picks itself", label = "Auto tracking", desc = "Turns on the tracking for the kind of enemy most around you (Beasts, Humanoids, Undead, Demons, Elementals, Giants, Dragonkin), counting your target and quest mobs most. Switches out of combat only, at most every 10 seconds, and only when a new kind clearly leads. Leaves it alone for 2 minutes after you pick a tracking yourself, and while Find Herbs, Find Minerals or Find Treasure is on. /zyde trackdebug shows what it sees (hunters)" },
 	{ key = "petCare", class = "HUNTER", short = "feed, call, Growl", label = "Hunter pet care", desc = "Keys to feed your pet the right food and to call or revive it, with reminders when it's hungry or missing, and a Growl autocast reminder: off in a group, on when solo. Starting Feed Pet (ring, bar or key) opens a picker at your mouse with every food your pet eats, best first, and how much each helps: click one to feed it (hunters)" },
@@ -204,13 +204,14 @@ local FEATURES = {
 	{ key = "hideBars", short = "cleaner action bars", label = "Hide Blizzard bar art", desc = "Hides the action bar art and the bag bar", reload = true },
 	{ key = "hideMicroMenu", short = "game menu buttons", label = "Hide micro menu", desc = "Hides the row of small game menu buttons (character, spellbook, talents, quest log, social, game menu...). Their keybinds still work", reload = true },
 	{ key = "xp", short = "compact XP display", label = "XP readout", desc = "Small draggable XP % with rested XP, time to level and tooltip (replaces the XP bar)", reload = true },
-	{ key = "infoBar", short = "location, gold, bags", label = "Info bar", desc = "One line you can drag: where you are, gold, bag space, bank space (used/total, FULL when full), ammo for a bow, gun, or throwing weapon, and gear durability. Travel opens a second line with steps (miles in parentheses), yards swum, yards mounted, and jumps. Mining, once learned, opens a count of each ore in your bags and bank. Herbs does the same for Herbalism. Both lines can be open at once. Those travel counts are kept for this character. Ctrl+click a line to paste it into chat" },
+	{ key = "infoBar", short = "location, gold, bags", label = "Info bar", desc = "One line you can drag: where you are, gold, bag space, bank space (used/total, FULL when full), ammo for a bow, gun, or throwing weapon, and gear durability. Travel opens a second line with steps (miles in parentheses), miles swum, miles mounted, and jumps. Mining, once learned, opens a count of each ore in your bags and bank. Herbs does the same for Herbalism. Both lines can be open at once. Those travel counts are kept for this character. Ctrl+click a line to paste it into chat" },
 	{ key = "threatBox", short = "tank threat table", label = "Tank threat list", desc = "While you are set to the tank role in a party or raid: a draggable table of mobs you have threat on. Columns are the mob, your threat percent, then the two people closest behind you and their percent. Only mobs with a nameplate, bosses, and your target can be listed. Drag the title to move it" },
-	{ key = "looseMobs", short = "click a loose mob", label = "Clickable loose mobs", desc = "Under Tank threat list. A second list beside it: every enemy nameplate near you, one row each. Click a row to target that mob. Red: in the fight and not on you. Amber: about to leave you. Gray: on you. Dim: not fighting. The game does not let rows move during a fight, so a mob turns red where it is instead of jumping to the top. A mob that shows up after the pull is listed but faded: it can be clicked once the fight ends. With two mobs of the same name, a click may pick the other one. Needs enemy nameplates on. Drag the title to move it (out of combat)" },
+	{ key = "looseMobs", short = "click any mob", label = "Clickable loose mobs", desc = "Under Tank threat list. A second list beside it: every enemy nameplate near you, one row each. Click any row to target that mob, loose or not. Red: in the fight and not on you. Amber: about to leave you. Gray: on you. Dim: not fighting. The game does not let rows move during a fight, so a mob turns red where it is instead of jumping to the top. A mob that shows up after the pull is listed but faded: it can be clicked once the fight ends. With two mobs of the same name, a click may pick the other one. Needs enemy nameplates on. Drag the title to move it (out of combat)" },
 	{ key = "unitFrames", short = "flat health boxes", label = "Unit frames", desc = "Flat player, target, party and raid frames with buffs and debuffs, mana / rage / energy on party frames. In combat your portrait flashes red and the combat swords show. Shift-drag a frame to move it", reload = true },
 	{ key = "targetTarget", short = "small frame by target", label = "Target of target", desc = "A small frame beside the target frame showing who your target is targeting (with the Zyde unit frames on). Shift-drag it to move it" },
 	{ key = "unitAuras", short = "icons on your frames", label = "Unit frame buffs / debuffs", desc = "Buff and debuff icons with time left on the Zyde unit frames: the target's debuffs (yours first) and buffs, your debuffs and buffs, and your pet's" },
-	{ key = "plates", short = "flat enemy nameplates", label = "Nameplates", desc = "Flat enemy nameplates in the unit frames' style: full name above, level badge (elite +, rare dragon, boss skull), cast bar (orange = interruptible) with who it is aimed at (YOU in red), enemy players in their class colour, a soft edge on the plate under your mouse, your debuffs with time left, aggro warning (AGGRO on mobs attacking you, LOOSE when you tank and a mob isn't on you), Execute-range color for warriors, and the quest icon, count and drop chance together on the right (Questie). Friendly and object nameplates keep the game's look" },
+	{ key = "plates", short = "flat enemy nameplates", label = "Nameplates", desc = "Flat enemy nameplates in the unit frames' style: full name above, level badge (elite +, rare dragon, boss skull), cast bar (orange = interruptible) with who it is aimed at (YOU in red), enemy players in their class colour, a soft edge on the plate under your mouse, your debuffs with time left, Execute-range color for warriors, and the quest icon, count and drop chance together on the right (Questie). Threat, under this, colours the bar by your threat and shows the percent. Friendly and object nameplates keep the game's look" },
+	{ key = "plateThreat", short = "percent on the bar", label = "Threat on nameplates", desc = "Under Nameplates. On a mob that is in a fight, the bar turns green (you hold it), yellow (about to pull), orange (about to lose it) or red (it is on you), and your threat percent sits on the left of the bar. AGGRO when it is hitting you, LOOSE when you are tanking and it is not on you. Off: the bar stays the usual colour and the percent is hidden" },
 	{ key = "comboPoints", short = "pips on your target", label = "Combo points on nameplate", desc = "Rogues and druids in cat form: a row of pips above your target's nameplate, one per combo point, gold to red, all red when full (with Zyde nameplates on)" },
 	{ key = "barTidy", short = "short keys, no empty slots", label = "Tidy action bars", desc = "Short keybind labels on action buttons (a-1 becomes A1, Mouse Button 4 becomes M4) and empty slots hidden - they show again while you drag a spell or item" },
 	{ key = "gear", short = "borders, item levels", label = "Character screen gear", desc = "Rarity borders and item levels; a green arrow when your bags hold an upgrade for a slot (scored by GearAdvisor if loaded), empty slots quiet gray unless your bags can fill them, and your average item level in the header", reload = true },
@@ -221,6 +222,7 @@ local FEATURES = {
 	{ key = "chatShort", short = "[T] [G] [P]", label = "Short channel names", desc = "Channel names cut down: [2. Trade - City] becomes [T], [Guild] [G], [Party] [P], [LookingForGroup] [LFG], and whispers read « Name: (from) and » Name: (to). Still clickable" },
 	{ key = "chatWhisper", short = "pink pulsing tab", label = "Whisper alert", desc = "A whisper that comes in while you aren't typing turns its chat tab pink and pulsing until you click the tab or start typing. The game's taskbar icon flashes when the game is in the background" },
 	{ key = "chatArrows", short = "arrows move the cursor", label = "Arrow keys in chat", desc = "While you type in the chat box, the arrow keys move the cursor (left, right) and step through lines you already sent (up, down) instead of turning you. Off: the arrows turn you as before" },
+	{ key = "im", short = "whispers, like AIM", label = "Message window", desc = "A window for whispers, plus party, guild and officer. Guild and officer open with the last 20 lines already in your chat window. Officer is hidden unless you can use officer chat. People on the left, the chat on the right, each line stamped with the time. History is kept. Delete removes a whisper. A star keeps that person at the top of the list. /zyde im opens it, and so does Open messages under Keybindings > Zyde Forever. A new whisper is kept and marked. The window stays closed" },
 	{ key = "minimap", short = "zone and local time", label = "Minimap", desc = "A few looks for the minimap: Round, Gilded, or Square. Shift-drag the map to move it (/zyde minimapreset puts it back). The zone name sits under it, with your local time below. Off while SexyMap is loaded", conflict = "SexyMap" },
 	{ key = "mapSkin", short = "the map in Zyde's look", label = "World map look", desc = "The world map in Zyde's look: a flat dark frame with a gold title and square buttons, flat tabs along the top (purple for the map you're on), and a dark quest list with flat headings. The map, its icons and pins are unchanged. Off until you tick it", defaultOff = true, reload = true },
 	{ key = "mapNotes", short = "alt-click to mark", label = "Map markers", desc = "Your own named markers on the world map, kept between sessions. Alt-click the map to drop one and name it, alt-click a marker to remove it, right-click to rename it" },
@@ -239,11 +241,11 @@ local FEATURES = {
 	{ key = "lfg", short = "groups that fit you", label = "Group finder helper", desc = "Beside Looking For Group: groups with room for your role first, one-click whisper to the leader" },
 	{ key = "rollMove", short = "drag the roll windows", label = "Move loot rolls", desc = "Drag a loot roll window to move the rolls (or /zyde rolls for a box to drag). Later rolls open in that spot. The position is remembered. Off until you tick it", defaultOff = true },
 	{ key = "bagWindow", short = "one bag, sorted for you", label = "One bag window", desc = "All your bags in one window, sorted into sections by itself: Perma (never delete: Hearthstone, Philosopher's Stone, profession tools), Quest, Junk, Keys (your keyring), gear, food and potions, profession goods, and your empty slots. Items work as in the normal bags (right-click to use or sell, drag, shift-click to link). Alt-click an item to put it in Perma or take it out. Double-click a heading to fold it. The Bank button shows how full the bank is (90/90 FULL when it is full), or /zyde bank opens it from the last visit and leaves your bags open. At a banker that is the real bank, with a row to buy the next bank slot and swap bank bags. Off while Baganator is loaded", conflict = "Baganator", reload = true },
-	{ key = "bagOrder", short = "slots as packed", label = "Bag order", desc = "Under One bag window. Each bag's own slots, in the order that bag holds them, including every empty slot. Drag items between those slots; they stay where you put them. Alt+right-click marks an item instead of Perma: no border, then a gray Keep border, a gold Useful border, a red Important border, then clear. Restack packs Important, then Useful, then Keep, then the usual categories. Left-click, right-click, and Alt+left-click stay as they are. Off: sections, sorting, and the drop slot stay", defaultOff = true },
+	{ key = "bagOrder", short = "slots as packed", label = "Bag order", desc = "Under One bag window. Each bag's own slots, in the order that bag holds them, including every empty slot. Drag items between those slots; they stay where you put them. Alt+right-click marks an item instead of Perma: no border, then purple (not as important), yellow (kinda important), blue (important), red (super important), black (sell at vendors), then clear. Restack packs red, then blue, then yellow, then purple, then black, then the usual categories. Black sells that item at vendors until you clear the mark (never Perma). Left-click, right-click, and Alt+left-click stay as they are. Off: sections, sorting, and the drop slot stay", defaultOff = true },
 	{ key = "itemCounts", short = "counts on tooltips", label = "Item counts", desc = "On an item's tooltip: how many are in your bags, backpack included, and how many each of your other characters had last time they were logged in. The bank is included after that character opens it. Worn copies are listed when one is equipped" },
 	{ key = "lootFeed", short = "loot beside you", label = "Loot beside you", desc = "What you loot shows left of your character for a few seconds (+3 Runecloth), fading in and out, with your coin too. More of the same item adds to its line. Quest items are gold with a ! and a Quest tag, an item that starts a quest gets the same !, and gear that is an upgrade for you gets a green arrow and its gain. Shift-drag a line to move them" },
 	{ key = "fastLoot", short = "take it all at once", label = "Fast loot", desc = "When a loot window opens, everything in it is taken at once, so looting is instant. The window stays only when your bags are full or an item needs you to confirm. Hold Shift while looting to get the normal window" },
-	{ key = "farm", short = "3 items, bags and alts", label = "Farm tracker", desc = "A window for up to 3 items. Each line is the name and how many are in bags, the bank, and your other characters, from the counts already saved. Pick opens a list of what you are carrying. Scroll it and click a line, or click an item in your bags while that list is open, to watch it. Ctrl-click an item in your bags adds it with the list closed. Click a line in the window to take it off. Off until you tick it", defaultOff = true },
+	{ key = "farm", short = "3 items, bags and alts", label = "Farm tracker", desc = "A window for up to 3 items. Each line is the name and how many are in bags, the bank, and your other characters, from the counts already saved. Pick opens a list of what you are carrying. Scroll it and click a line, or click an item in your bags while that list is open, to watch it. Ctrl-click still previews the item. Click a line in the window to take it off. Off until you tick it", defaultOff = true },
 	{ key = "autoRepair", short = "repair at vendors", label = "Auto repair", desc = "When you open a vendor that repairs, your damaged gear is repaired. Off until you tick it. Guild funds first, under this, pays from the guild bank. Leave that unticked and Repair all uses your own gold", defaultOff = true },
 	{ key = "guildRepair", short = "guild bank pays", label = "Guild funds first", desc = "Under Auto repair. Repair with guild bank funds when that repair is available. If it isn't, Repair all uses your own gold. If the guild can't cover the bill, your gold is left alone", defaultOff = true },
 	{ key = "sellJunk", short = "grays sold for you", label = "Sell junk at vendors", desc = "When you talk to a vendor, every gray item, and anything you marked as junk (drop it on the Junk bar that shows at the top of your bags while you hold an item), that's worth something is sold for you (never Perma items), and chat says how much you got. The last 12 can be bought back from the vendor" },
@@ -716,10 +718,14 @@ end
 -- with a sound and chat line once each time it drops under 10 minutes.
 -- Also when the buff is gone (out of combat): "Use Sleeping Bag", or how
 -- long until the bag's cooldown is over. Not at max level.
+-- Lying in the bag puts the Resting buff on you. A stack lands each
+-- minute, full at 3. "Rest 1:24" counts that buff, then it goes away
+-- when Resting does.
 ---------------------------------------------------------------------------
 local WELL_RESTED = 429959   -- Well-Rested aura
 local SLEEPING_BAG = 211527  -- Cozy Sleeping Bag
 local RESTED_WARN = 10 * 60
+local SLEEP_FOR = 3 * 60
 
 local restedFrame = icons[4].frame
 restedFrame.label = restedFrame:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -756,7 +762,70 @@ end
 --   "Use Sleeping Bag"        - the buff is gone and the bag is ready
 --   "Sleeping Bag ready in 12m" - the buff is gone, bag still cooling down
 local restedWarned, restedLabel, restedChecked = nil, nil, 0
+local sleep -- { start, announced, doneAt, missing }
+local restingPrimed -- true after the first look, so logging in already Resting does not start the clock
+
+local function findRestingAura()
+	local buffs = ns.PlayerBuffs and ns.PlayerBuffs()
+	if not buffs then return nil, true end
+	if buffs.hidden then return nil, true end
+	for _, aura in ipairs(buffs.list) do
+		local name = aura.name
+		if type(name) == "string" and name:lower() == "resting" then return aura, false end
+	end
+	return nil, false
+end
+
+local function ensureBagIcon()
+	if restedFrame.iconSet then return end
+	local tex = C_Item and C_Item.GetItemIconByID and safe(C_Item.GetItemIconByID, SLEEPING_BAG)
+	if tex then restedFrame.tex:SetTexture(tex) restedFrame.iconSet = true end
+end
+
+-- "Rest 1:24" while the Resting buff is on you, up to 3 minutes.
+local function sleepStatus()
+	local now = GetTime()
+	local aura, hidden = findRestingAura()
+	if hidden then
+		if not sleep then return nil end
+	elseif not aura then
+		if not restingPrimed then restingPrimed = true end
+		if sleep and not sleep.missing then sleep.missing = now end
+		if not sleep or now - sleep.missing > 1.5 then sleep = nil return nil end
+	else
+		if not restingPrimed then
+			restingPrimed = true
+			return nil
+		end
+		if not sleep then sleep = { start = now, announced = 0 } end
+		sleep.missing = nil
+	end
+	if not sleep then return nil end
+	local elapsed = now - sleep.start
+	local done = math.min(3, math.floor(elapsed / 60))
+	if done > sleep.announced then
+		sleep.announced = done
+		if done >= 1 and done <= 3 then
+			local msg = done < 3 and ("Resting %d of 3."):format(done) or "Resting is full (3 of 3). You can get up."
+			print("|cff66ccffZyde_Forever|r: " .. msg)
+			if done == 3 then PlaySound((SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master") end
+		end
+	end
+	ensureBagIcon()
+	if elapsed >= SLEEP_FOR then
+		if not sleep.doneAt then sleep.doneAt = now end
+		if now - sleep.doneAt > 8 then sleep = nil return nil end
+		return "Rest 3/3"
+	end
+	return ("Rest %d:%02d"):format(math.floor(elapsed / 60), math.floor(elapsed % 60))
+end
+
 local function wellRestedReminder()
+	local sleeping = sleepStatus()
+	if sleeping then
+		restedLabel = sleeping
+		return restedLabel
+	end
 	local now = GetTime()
 	if now - restedChecked < 1 then return restedLabel end
 	restedChecked = now
@@ -1924,12 +1993,12 @@ local CATEGORIES = {
 	{
 		{ "Interface", {
 			{ "unitFrames", children = { "unitAuras", "targetTarget" }, choosers = { "frameStyle", "playerAuras" } },
-			{ "plates", children = { "comboPoints" } }, "xp",
+			{ "plates", children = { "comboPoints", "plateThreat" } }, "xp",
 			{ "reminders", children = {}, choosers = { "reminderSize" } },
 			{ group = "Action bars", children = { "hideBars", "hideMicroMenu", "barTidy", "rotation" } },
 			{ "minimap", children = {}, choosers = { "minimapLook" } },
 			"mapSkin",
-			{ group = "Chat", children = { "chatSkin", "chatShort", "chatWhisper", "chatArrows" } },
+			{ group = "Chat", children = { "chatSkin", "chatShort", "chatWhisper", "chatArrows", "im" } },
 			"buttonBag", "gear",
 			{ "radial", children = {}, choosers = { "radialUse" }, button = { label = "Set up", click = function() if ns.Radial then ns.Radial.ToggleEditor() end end } },
 		} },
@@ -1959,11 +2028,11 @@ local CATEGORIES = {
 
 -- Short names for options shown on an indented line beside each other.
 local CHILD_LABEL = {
-	unitAuras = "Buffs / debuffs", targetTarget = "Target of target", comboPoints = "Combo points",
+	unitAuras = "Buffs / debuffs", targetTarget = "Target of target", comboPoints = "Combo points", plateThreat = "Threat",
 	hideBars = "Hide bar art", hideMicroMenu = "Hide micro menu", barTidy = "Tidy keys & slots",
 	questAlert = "Quest glow", questIcons = "Game icons", nodeGlow = "Herb, ore, chest glow",
 	questMobs = "Quest mobs", questieDrops = "Drop chances", looseMobs = "Clickable loose mobs",
-	chatSkin = "Flat look", chatShort = "Short names", chatWhisper = "Whisper alert", chatArrows = "Arrow keys",
+	chatSkin = "Flat look", chatShort = "Short names", chatWhisper = "Whisper alert", chatArrows = "Arrow keys", im = "Messages",
 }
 
 -- Short names for "needs ..." notes (an addon's folder name can be long).
@@ -2731,6 +2800,8 @@ ns.ZydeCommands = {
 	{ cmd = "/zyde questicons", about = "Turn the icons over nearby objects on or off." },
 	{ cmd = "/zyde rested", about = "Every character's rested XP, resting or not, and how long until it's full." },
 	{ cmd = "/zyde bank", about = "Open the bank from your last visit. At a banker this opens the real bank. Your bags stay open." },
+	{ cmd = "/zyde inventory", about = "A spreadsheet of every character's bags, bank and worn gear, to copy. Equipment rows include the stat lines." },
+	{ cmd = "/zyde im", paste = "/zyde im ", about = "Open the message window. /zyde im Name starts a chat with that person. Bind Open messages under Keybindings > Zyde Forever." },
 	{ cmd = "/zyde scrap", about = "Turn the full-bags scrap list on or off." },
 	{ cmd = "/zyde scraptest", about = "Preview the scrap list now, even with bags not full." },
 	{ cmd = "/zyde scrapreset", about = "Let items you chose to keep be suggested again." },
@@ -2835,7 +2906,8 @@ end
 
 SLASH_ZYDEFOREVER1 = "/zyde"
 SlashCmdList.ZYDEFOREVER = function(msg)
-	msg = (msg or ""):lower():match("^%s*(.-)%s*$")
+	local raw = (msg or ""):match("^%s*(.-)%s*$")
+	msg = raw:lower()
 	if msg == "" or msg == "options" or msg == "config" then
 		toggleOptions()
 	elseif msg == "test" then
@@ -2877,6 +2949,11 @@ SlashCmdList.ZYDEFOREVER = function(msg)
 		if ns.RestedReport then ns.RestedReport() end
 	elseif msg == "bank" then
 		if ns.OpenBankWindow then ns.OpenBankWindow() end
+	elseif msg == "inventory" or msg == "gearcsv" then
+		if ns.InventoryCsv then ns.InventoryCsv() end
+	elseif msg == "im" or msg:sub(1, 3) == "im " then
+		local who = raw:match("^[iI][mM]%s+(.+)$") or ""
+		if ns.IM then ns.IM.Command(who) end
 	elseif msg == "scrap" and ns.Scrap then
 		ns.Scrap.Toggle()
 	elseif msg == "scraptest" and ns.Scrap then

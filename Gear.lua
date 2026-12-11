@@ -307,6 +307,11 @@ local function upgradeLine(u)
 	return "Upgrade in your bags: " .. u.link
 end
 
+-- Main hand, off hand, ranged/thrown, and ammo can be swapped in a fight.
+-- The border frame covers that button. In combat a click will not pass
+-- through it to the protected slot, so the border steps aside until the fight ends.
+local COMBAT_SWAP = { [0] = true, [16] = true, [17] = true, [18] = true }
+
 local function updateSlotBorder(button)
 	if not button or not button.GetID then return end
 	local slot = button:GetID()
@@ -314,6 +319,10 @@ local function updateSlotBorder(button)
 	if not F("gear") then
 		if button.zydeBorder then button.zydeBorder:Hide() end
 		return -- Blizzard's own border comes back after a /reload
+	end
+	if InCombatLockdown() and COMBAT_SWAP[slot] then
+		if button.zydeBorder then button.zydeBorder:Hide() end
+		return
 	end
 	local q = GetInventoryItemQuality("player", slot)
 	if isSecret(q) then return end
@@ -412,6 +421,8 @@ gearEvents:RegisterEvent("GET_ITEM_INFO_RECEIVED")
 gearEvents:RegisterEvent("PLAYER_LEVEL_UP")
 gearEvents:RegisterEvent("PLAYER_LOGIN")
 gearEvents:RegisterEvent("BAG_UPDATE_DELAYED")
+gearEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
+gearEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
 gearEvents:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_LOGIN" and CharacterFrame then
 		CharacterFrame:HookScript("OnShow", updateAllGearBorders)
