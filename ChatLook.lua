@@ -340,6 +340,9 @@ local function hookAddMessage(cf)
 	-- that draw tainted, so a secret line (your own echo is often one) never
 	-- appeared. hooksecurefunc lets the secure draw finish first.
 	hooksecurefunc(cf, "AddMessage", function(self, text, r, g, b, chatTypeID, accessID, lineID)
+		-- The line is already on screen. Rewriting it during a fight removed the
+		-- one you just sent and the replacement never drew.
+		if InCombatLockdown() then return end
 		if self.zydeShortening or not shortOn() then return end
 		if isSecret(text) or type(text) ~= "string" then return end
 		if isSecret(r) or isSecret(g) or isSecret(b) then return end
