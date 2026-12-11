@@ -759,22 +759,37 @@ local function createQuestItem()
 	return b
 end
 
+-- The button is on the screen, not in the list, so the list's edges do not
+-- clip it. It shows only while its row is in view: a row scrolled past the
+-- top or bottom, or a hidden tracker, would leave a live button elsewhere.
 local function placeQuestItem(r)
 	local b = r.item
-	if not b or InCombatLockdown() or not b:IsShown() or not r:IsShown() then return end
+	if not b or InCombatLockdown() then return end
+	if not (r.itemWanted and r:IsShown() and frame:IsVisible()) then b:Hide() return end
 	local right, top = r:GetRight(), r:GetTop()
-	if not right or not top then return end
+	local viewTop, viewBottom = scroll:GetTop(), scroll:GetBottom()
+	if not (right and top and viewTop and viewBottom) then b:Hide() return end
+	local size = b:GetHeight() or 22
+	if top > viewTop + 2 or top - size < viewBottom - 2 then b:Hide() return end
 	local scale = r:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	b:ClearAllPoints()
 	b:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", (right - 2) * scale, (top + 1) * scale)
+	b:Show()
 end
 
 placeShownItems = function()
 	if InCombatLockdown() then return end
 	for _, r in ipairs(rows) do
-		if r.item and r.item:IsShown() then placeQuestItem(r) end
+		if r.item then placeQuestItem(r) end
 	end
 end
+frame:HookScript("OnShow", function() placeShownItems() end)
+frame:HookScript("OnHide", function()
+	if InCombatLockdown() then return end
+	for _, r in ipairs(rows) do
+		if r.item then r.item:Hide() end
+	end
+end)
 
 local function applyItem(r, q)
 	local item = questSpecialItem(q)
@@ -785,8 +800,9 @@ local function applyItem(r, q)
 		if not show or InCombatLockdown() then return false end
 		r.item = createQuestItem()
 	end
-	if InCombatLockdown() then return r.item:IsShown() end
+	if InCombatLockdown() then return r.itemWanted and true or false end
 	local b = r.item
+	r.itemWanted = show and true or false
 	if not show then b:Hide() return false end
 	b.logIndex = item.index
 	b.link = item.link
@@ -800,8 +816,7 @@ local function applyItem(r, q)
 	b:SetAttribute("item1", item.link)
 	b:SetAttribute("*item1", item.link)
 	updateItemCooldown(b)
-	b:Show()
-	return true
+	return true -- (placeQuestItem shows it once the row is laid out and in view)
 end
 
 -- During a fight the rows cannot be moved, so only the words change.
@@ -928,7 +943,7 @@ refresh = function()
 					r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
 					r:SetPoint("RIGHT", content, "RIGHT", -4, 0) -- (room for the scroll bar)
 					r:Show()
-					if r.item and r.item:IsShown() then placeQuestItem(r) end
+					if r.item then placeQuestItem(r) end
 					y = y - height
 				end
 			end
@@ -938,7 +953,8 @@ refresh = function()
 	for i = hi + 1, #heads do heads[i]:Hide() end
 	for i = ri + 1, #rows do
 		rows[i]:Hide()
-		if rows[i].item then rows[i].item:Hide() end
+		rows[i].itemWanted = false
+		if rows[i].item and not InCombatLockdown() then rows[i].item:Hide() end
 	end
 	local listH = math.max(1, -y)
 	content:SetHeight(listH)

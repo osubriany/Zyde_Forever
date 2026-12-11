@@ -27,4 +27,7 @@
 	<Binding name="CLICK LevelPlannerTargetNPC:LeftButton" category="Zyde Forever">
 		-- Level planner: targets the next step's NPC and stars it (secure button LevelPlannerTargetNPC)
 	</Binding>
+	<Binding name="CLICK ZydeForeverIMKey:LeftButton" category="Zyde Forever">
+		-- Opens or closes the message window (InstantMessage.lua).
+	</Binding>
 </Bindings>

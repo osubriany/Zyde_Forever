@@ -353,15 +353,29 @@ local function hookAddMessage(cf)
 		if not self.RemoveMessagesByPredicate or not self.GetNumMessages then return end
 		local before = self:GetNumMessages()
 		if isSecret(before) or type(before) ~= "number" then return end
+		-- That id is the sender and channel, not this one line: every earlier
+		-- line from the same person in the same channel has it too. Only the
+		-- newest copy of this exact text goes, so their older lines stay.
+		local function same(msg, id)
+			if isSecret(msg) or isSecret(id) then return false end
+			return type(id) == "number" and id == lineID and msg == text
+		end
+		local copies, seen = 0, 0
 		local removed = pcall(function()
 			self:RemoveMessagesByPredicate(function(msg, _, _, _, _, _, id)
-				if isSecret(msg) or isSecret(id) then return false end
-				return type(id) == "number" and id == lineID
+				if same(msg, id) then copies = copies + 1 end
+				return false
+			end)
+			if copies == 0 then return end
+			self:RemoveMessagesByPredicate(function(msg, _, _, _, _, _, id)
+				if not same(msg, id) then return false end
+				seen = seen + 1
+				return seen == copies
 			end)
 		end)
-		if not removed then return end
+		if not removed or copies == 0 then return end
 		local after = self:GetNumMessages()
-		if isSecret(after) or type(after) ~= "number" or after >= before then return end
+		if isSecret(after) or type(after) ~= "number" or after ~= before - 1 then return end
 		self.zydeShortening = true
 		local added = pcall(self.AddMessage, self, out, r, g, b, chatTypeID, accessID, lineID)
 		if not added then
