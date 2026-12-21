@@ -37,6 +37,8 @@ Rotation.lua
 FlightTimesData.lua
 FlightTimer.lua
 BossProbe.lua
+BossAlertsData.lua
+BossAlerts.lua
 HunterTracking.lua
 NpcKeys.lua
 MarkerWheel.lua
