@@ -1,7 +1,7 @@
 -- Zyde_Forever: boss alerts. There is no Deadly Boss Mods here, so this
 -- times the warnings itself. A few seconds before a boss ability (or as its
 -- cast starts) its callout shows big in the middle of the screen with the
--- raid warning sound ("FLAMESTRIKE - MOVE IN 3"). Only you see it.
+-- raid warning sound ("MOVE OUT OF FIRE IN 3"). Only you see it.
 --
 -- What sets a callout off (see BossAlertsData.lua):
 --   * the boss starting the cast (matched by spell ID, else by name)
