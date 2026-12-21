@@ -118,8 +118,11 @@ for i = 1, LINES do
 	bannerLines[i] = fs
 end
 
-local showing = {} -- { text, ends (GetTime), countTo (GetTime or nil), r, g, b, c }
-local lastSound = 0
+local showing = {} -- { text, ends (GetTime), countTo (GetTime or nil), r, g, b, c, hidden }
+local lastSound, lastOurs = 0, 0
+-- Text from the game's own boss warnings can be hidden from addons. It can
+-- still be shown and joined, never compared, so joining it goes through pcall.
+local function join(a, b) return a .. b end
 
 local function paintBanner()
 	local now = GetTime()
@@ -133,7 +136,13 @@ local function paintBanner()
 			local text = s.text
 			if s.countTo then
 				local left = math.ceil(s.countTo - now)
-				text = left > 0 and (text .. " IN " .. left) or (text .. " NOW")
+				local suffix = left > 0 and (" IN " .. left) or " NOW"
+				if s.hidden then
+					local ok, t = pcall(join, text, suffix)
+					if ok then text = t end
+				else
+					text = text .. suffix
+				end
 			end
 			fs:SetText(text)
 			fs:SetTextColor(s.r, s.g, s.b)
@@ -165,6 +174,7 @@ local function announce(c, countTo, secs, extra)
 	table.insert(showing, 1, { text = text, ends = ends, countTo = countTo, r = r, g = g, b = b, c = c })
 	while #showing > LINES do table.remove(showing) end
 	local now = GetTime()
+	lastOurs = now
 	if now - lastSound > 1 then
 		lastSound = now
 		local kit = (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959
@@ -417,6 +427,111 @@ local function onEmote(text)
 end
 
 ---------------------------------------------------------------------------
+-- The game's own boss warnings and timeline
+---------------------------------------------------------------------------
+-- The newer game client has its own boss timers and warnings
+-- (ENCOUNTER_TIMELINE_*, ENCOUNTER_WARNING), and Deadly Boss Mods on
+-- retail now builds on them because the combat log is closed. Forever may not
+-- have them, so they are only listened to if the game says the events exist.
+-- Their names and text can be hidden: shown as they are, never compared.
+-- The timeline only counts down for a boss we have no callouts for, so the
+-- two never say the same thing twice.
+local timeline = {} -- [eventID] = { at, name, paused }
+local TL_LEAD = 4
+local lastBlizz = 0
+
+local function useTimeline()
+	return not (fight and #fight.boss.calls > 0)
+end
+
+local function showRaw(text, r, g, b, secs, countTo, sound)
+	local ends = countTo and (countTo + 1) or (GetTime() + secs)
+	table.insert(showing, 1, { text = text, ends = ends, countTo = countTo, r = r, g = g, b = b, hidden = true })
+	while #showing > LINES do table.remove(showing) end
+	local now = GetTime()
+	if sound and now - lastSound > 1 then
+		lastSound = now
+		pcall(PlaySound, (SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master")
+	end
+	paintBanner()
+end
+
+local function onTimelineAdded(info, remaining)
+	if type(info) ~= "table" or isSecret(info) then return end
+	local id = plain(info.id)
+	if id == nil then return end
+	local secs = plain(remaining)
+	if type(secs) ~= "number" then secs = plain(info.duration) end
+	if type(secs) ~= "number" or secs <= 0 then return end
+	local name = info.spellName
+	if name == nil and C_Spell and C_Spell.GetSpellName and info.spellID ~= nil then
+		local ok, n = pcall(C_Spell.GetSpellName, info.spellID)
+		if ok then name = n end
+	end
+	if name == nil then return end
+	-- Blizzard can send the same event again: the newest time wins.
+	timeline[id] = { at = GetTime() + secs, name = name }
+end
+
+local function onTimelineState(id)
+	id = plain(id)
+	local t = id ~= nil and timeline[id]
+	if not t or not (C_EncounterTimeline and C_EncounterTimeline.GetEventState) then return end
+	local ok, state = pcall(C_EncounterTimeline.GetEventState, id)
+	state = ok and plain(state) or nil
+	-- 0 running, 1 paused, 2 finished, 3 cancelled
+	if state == 2 or state == 3 then
+		timeline[id] = nil
+	elseif state == 1 then
+		t.paused = true
+	elseif state == 0 and t.paused then
+		t.paused = nil
+		local okR, left = pcall(C_EncounterTimeline.GetEventTimeRemaining, id)
+		left = okR and plain(left) or nil
+		if type(left) == "number" then t.at = GetTime() + left else timeline[id] = nil end
+	end
+end
+
+local function timelineTick(now)
+	for id, t in pairs(timeline) do
+		if not t.paused then
+			if now > t.at + 2 then
+				timeline[id] = nil
+			elseif not t.warned and now >= t.at - TL_LEAD and useTimeline() then
+				t.warned = true
+				if t.at - now > 0.5 then showRaw(t.name, 1, 0.82, 0.2, 0, t.at, true) end
+			end
+		end
+	end
+end
+
+local function onBlizzWarning(info)
+	if type(info) ~= "table" or isSecret(info) then return end
+	local now = GetTime()
+	-- Deadly Boss Mods throttles these too: the game can send one twice.
+	if now - lastBlizz < 0.5 then return end
+	-- One of our own callouts just showed: this is likely the same thing.
+	if now - lastOurs < 2 then return end
+	lastBlizz = now
+	local text = info.text
+	if text == nil then return end
+	local ok, t = pcall(string.format, text, info.casterName or "", info.targetName or "")
+	if ok and t ~= nil then text = t end
+	local sev = plain(info.severity)
+	local r, g, b = 1, 0.82, 0.2
+	if sev == 2 then r, g, b = 1, 0.3, 0.25 elseif sev == 1 then r, g, b = 1, 0.55, 0.2 end
+	local secs = plain(info.duration)
+	if type(secs) ~= "number" or secs <= 0 or secs > 8 then secs = 4 end
+	showRaw(text, r, g, b, secs, nil, sev ~= 0)
+end
+
+local function eventExists(e)
+	if not (C_EventUtils and C_EventUtils.IsEventValid) then return false end
+	local ok, valid = pcall(C_EventUtils.IsEventValid, e)
+	return ok and valid == true
+end
+
+---------------------------------------------------------------------------
 -- The clock: countdowns, health, and the banner
 ---------------------------------------------------------------------------
 local tick = CreateFrame("Frame")
@@ -426,8 +541,10 @@ tick:SetScript("OnUpdate", function(_, dt)
 	if acc < 0.1 then return end
 	acc = 0
 	if #showing > 0 then paintBanner() end
-	if not fight or not on() then return end
+	if not on() then return end
 	local now = GetTime()
+	if next(timeline) then timelineTick(now) end
+	if not fight then return end
 	for c, at in pairs(fight.next) do
 		if now >= at - c.lead and fight.warned[c] ~= at then
 			fight.warned[c] = at
@@ -459,6 +576,7 @@ tick:SetScript("OnUpdate", function(_, dt)
 	end
 end)
 
+
 ---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
@@ -470,6 +588,16 @@ for _, e in ipairs({
 	"CHAT_MSG_MONSTER_YELL", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED",
 }) do
 	pcall(ev.RegisterEvent, ev, e)
+end
+local blizzEvents = {}
+if C_EncounterTimeline then
+	for _, e in ipairs({ "ENCOUNTER_TIMELINE_EVENT_ADDED", "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED", "ENCOUNTER_TIMELINE_EVENT_REMOVED" }) do
+		blizzEvents[e] = true
+	end
+end
+if C_EncounterWarnings then blizzEvents.ENCOUNTER_WARNING = true end
+for e in pairs(blizzEvents) do
+	if eventExists(e) then pcall(ev.RegisterEvent, ev, e) end
 end
 
 local combatAt, combatGen, scanning = 0, 0, false
@@ -505,6 +633,7 @@ ev:SetScript("OnEvent", function(_, event, a, b, c)
 		spot(plain(a) or "")
 	elseif event == "ENCOUNTER_END" then
 		stopFight()
+		wipe(timeline)
 	elseif event == "PLAYER_REGEN_DISABLED" then
 		combatGen = combatGen + 1
 		combatAt = GetTime()
@@ -529,6 +658,15 @@ ev:SetScript("OnEvent", function(_, event, a, b, c)
 		onCast(a, b, c, true)
 	elseif event == "UNIT_AURA" then
 		if plain(a) == "player" then checkAuras() end
+	elseif event == "ENCOUNTER_TIMELINE_EVENT_ADDED" then
+		onTimelineAdded(a, b)
+	elseif event == "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED" then
+		onTimelineState(a)
+	elseif event == "ENCOUNTER_TIMELINE_EVENT_REMOVED" then
+		local id = plain(a)
+		if id ~= nil then timeline[id] = nil end
+	elseif event == "ENCOUNTER_WARNING" then
+		onBlizzWarning(a)
 	else
 		onEmote(a)
 	end
@@ -537,6 +675,7 @@ end)
 ns.OnFeatureChanged(function(key)
 	if key == "bossAlerts" and not on() then
 		stopFight()
+		wipe(timeline)
 		wipe(showing)
 		paintBanner()
 	end

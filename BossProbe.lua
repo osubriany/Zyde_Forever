@@ -53,6 +53,13 @@ local function apiReport()
 			out[#out + 1] = name .. ": missing"
 		end
 	end
+	local evs = {}
+	for _, e in ipairs({ "ENCOUNTER_TIMELINE_EVENT_ADDED", "ENCOUNTER_TIMELINE_EVENT_STATE_CHANGED", "ENCOUNTER_WARNING" }) do
+		local okV, valid = false, nil
+		if C_EventUtils and C_EventUtils.IsEventValid then okV, valid = pcall(C_EventUtils.IsEventValid, e) end
+		evs[#evs + 1] = e .. (okV and valid == true and " yes" or " no")
+	end
+	out[#out + 1] = "events: " .. table.concat(evs, ", ")
 	return out
 end
 
@@ -269,6 +276,16 @@ for _, e in ipairs({
 }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
+-- The game's own boss timers and warnings, if this client has them. Only
+-- registered when the game says the event exists.
+local function eventExists(e)
+	if not (C_EventUtils and C_EventUtils.IsEventValid) then return false end
+	local ok, valid = pcall(C_EventUtils.IsEventValid, e)
+	return ok and valid == true
+end
+for _, e in ipairs({ "ENCOUNTER_TIMELINE_EVENT_ADDED", "ENCOUNTER_WARNING" }) do
+	if eventExists(e) then pcall(ev.RegisterEvent, ev, e) end
+end
 
 local endTimer = 0
 ev:SetScript("OnEvent", function(_, event, a, b, c, d, e)
@@ -280,6 +297,19 @@ ev:SetScript("OnEvent", function(_, event, a, b, c, d, e)
 		return
 	end
 	if not on() then return end
+	if event == "ENCOUNTER_TIMELINE_EVENT_ADDED" then
+		if not fight or type(a) ~= "table" or isSecret(a) then return end
+		local name, secs = shown(a.spellName), shown(b) or shown(a.duration)
+		tally("game timer name", name or HIDDEN)
+		add({ ev = "game timer", who = type(secs) == "number" and (math.floor(secs * 10 + 0.5) / 10 .. "s") or secs, sn = name, sp = shown(a.spellID) })
+		return
+	elseif event == "ENCOUNTER_WARNING" then
+		if not fight or type(a) ~= "table" or isSecret(a) then return end
+		local text = shown(a.text)
+		tally("game warning text", text or HIDDEN)
+		add({ ev = "game warning", who = shown(a.casterName), sn = text, sp = shown(a.tooltipSpellID) })
+		return
+	end
 	if event == "UNIT_SPELLCAST_START" then recordCast("start", a, b, c)
 	elseif event == "UNIT_SPELLCAST_CHANNEL_START" then recordCast("channel", a, b, c)
 	elseif event == "UNIT_SPELLCAST_SUCCEEDED" then
