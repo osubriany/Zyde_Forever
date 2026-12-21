@@ -95,6 +95,8 @@ end
 
 local function update(tries)
 	A.Hide()
+	-- (hidden with the step list, like the arrow and the map pins)
+	if not ns.active or (ns.char and ns.char.listHidden) then return end
 	local name = A.Destination()
 	if not name then return end
 	local target = findTarget(name)
@@ -104,6 +106,12 @@ local function update(tries)
 		-- the map fills in its buttons a moment after it opens
 		C_Timer.After(0.2, function() ns.safe(update, tries - 1) end)
 	end
+end
+
+-- The step list was shown or hidden (/lp): follow it, if the flight map is open.
+function A.Refresh()
+	local open = (TaxiFrame and TaxiFrame:IsShown()) or (FlightMapFrame and FlightMapFrame:IsShown())
+	if open then ns.safe(update, 5) else A.Hide() end
 end
 
 local f = CreateFrame("Frame")

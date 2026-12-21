@@ -355,6 +355,7 @@ function L.Toggle()
 	if ns.Arrow and ns.Arrow.UpdateShown then ns.Arrow.UpdateShown() end -- (the arrow goes with the list)
 	placeHearth()
 	if ns.MapPins and ns.MapPins.Redraw then ns.safe(ns.MapPins.Redraw) end -- (and the map pins and dotted line)
+	if ns.TaxiArrow and ns.TaxiArrow.Refresh then ns.safe(ns.TaxiArrow.Refresh) end -- (and the flight map arrow)
 end
 
 function L.SetPlanning(on)
