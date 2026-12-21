@@ -2802,6 +2802,7 @@ ns.ZydeCommands = {
 	{ cmd = "/zyde questicons", about = "Turn the icons over nearby objects on or off." },
 	{ cmd = "/zyde rested", about = "Every character's rested XP, resting or not, and how long until it's full." },
 	{ cmd = "/zyde bank", about = "Open the bank from your last visit. At a banker this opens the real bank. Your bags stay open." },
+	{ cmd = "/zyde bossprobe", about = "Record boss fights for the boss alerts: casts, timings, and what the game hides. /zyde bossprobe report shows it to copy, /zyde bossprobe clear forgets it." },
 	{ cmd = "/zyde inventory", about = "A spreadsheet of every character's bags, bank and worn gear, to copy. Equipment rows include the stat lines." },
 	{ cmd = "/zyde im", paste = "/zyde im ", about = "Open the message window. /zyde im Name starts a chat with that person. Bind Open messages under Keybindings > Zyde Forever." },
 	{ cmd = "/zyde scrap", about = "Turn the full-bags scrap list on or off." },
@@ -2951,6 +2952,8 @@ SlashCmdList.ZYDEFOREVER = function(msg)
 		if ns.RestedReport then ns.RestedReport() end
 	elseif msg == "bank" then
 		if ns.OpenBankWindow then ns.OpenBankWindow() end
+	elseif msg == "bossprobe" or msg:sub(1, 10) == "bossprobe " then
+		if ns.BossProbe then ns.BossProbe(msg:sub(11)) end
 	elseif msg == "inventory" or msg == "gearcsv" then
 		if ns.InventoryCsv then ns.InventoryCsv() end
 	elseif msg == "im" or msg:sub(1, 3) == "im " then
