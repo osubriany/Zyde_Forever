@@ -51,6 +51,9 @@ for _, inst in ipairs(DATA) do
 	end
 end
 
+local byKey = {}
+for _, boss in pairs(byName) do byKey[boss.inst.name .. "|" .. boss.name] = boss end
+
 local function learned(c)
 	local L = db().bossLearned[c.key]
 	return type(L) == "table" and L or nil
@@ -173,10 +176,13 @@ end
 ---------------------------------------------------------------------------
 -- Who the callout is for
 ---------------------------------------------------------------------------
+-- A dungeon can hide your role from addons. Unknown shows every callout:
+-- a healer must not lose the dispel call because the role was hidden.
 local function myRole()
-	local r = UnitGroupRolesAssigned and plain(UnitGroupRolesAssigned("player"))
+	if not UnitGroupRolesAssigned then return nil end
+	local ok, r = pcall(UnitGroupRolesAssigned, "player")
+	if not ok or isSecret(r) then return nil end
 	if r == "TANK" or r == "HEALER" or r == "DAMAGER" then return r end
-	if ns.IsTankRole and ns.IsTankRole() then return "TANK" end
 	return nil
 end
 
@@ -223,6 +229,10 @@ local function bossUnit()
 		name = ok and low(plain(name))
 		if name and names[name] then return u end
 	end
+	-- Names hidden mid-fight: one boss frame up is this boss.
+	local ok1, e1 = pcall(UnitExists, "boss1")
+	local ok2, e2 = pcall(UnitExists, "boss2")
+	if ok1 and not isSecret(e1) and e1 and ok2 and not isSecret(e2) and not e2 then return "boss1" end
 	return nil
 end
 
@@ -242,6 +252,43 @@ local function findBoss()
 	end
 	return nil
 end
+
+-- Encounter IDs, learned. Once a boss has been seen by name at a pull, its
+-- encounter ID finds it again on a pull where the name is hidden.
+local function rememberEncounter(id, boss)
+	id = plain(id)
+	if type(id) ~= "number" or not boss then return end
+	local d = db()
+	if type(d.bossEncounters) ~= "table" then d.bossEncounters = {} end
+	d.bossEncounters[id] = boss.inst.name .. "|" .. boss.name
+end
+local function byEncounter(id)
+	id = plain(id)
+	local map = db().bossEncounters
+	if type(id) ~= "number" or type(map) ~= "table" then return nil end
+	return map[id] and byKey[map[id]] or nil
+end
+
+-- The last known boss seen out of combat (targeted, under the mouse, or its
+-- nameplate). During the pull its name can be hidden; a boss frame or a
+-- boss pull with no name then means this one.
+local spotted, spottedAt
+local function spot(unit)
+	if InCombatLockdown() then return end
+	local ok, name = pcall(UnitName, unit)
+	local boss = ok and bossFor(name)
+	if boss then spotted, spottedAt = boss, GetTime() end
+end
+local function recentlySpotted()
+	if spotted and GetTime() - spottedAt < 180 then return spotted end
+	return nil
+end
+local function bossFrameUp()
+	local ok, e = pcall(UnitExists, "boss1")
+	if not ok then return false end
+	return isSecret(e) or e and true or false
+end
+
 
 ---------------------------------------------------------------------------
 -- Casts
@@ -276,7 +323,14 @@ local function onCast(unit, castGUID, spellID, instant)
 	unit = plain(unit)
 	if type(unit) ~= "string" then return end
 	local ok, can = pcall(UnitCanAttack, "player", unit)
-	if not ok or isSecret(can) or not can then return end
+	if not ok then return end
+	if isSecret(can) then
+		-- Hidden: only a boss frame is surely the enemy. A friend can cast
+		-- the same spell (a shaman's Chain Lightning).
+		if not unit:match("^boss%d$") then return end
+	elseif not can then
+		return
+	end
 	local guid = plain(castGUID)
 	if type(guid) == "string" then
 		if fight.seen[guid] then return end
@@ -285,8 +339,8 @@ local function onCast(unit, castGUID, spellID, instant)
 	spellID = plain(spellID)
 	local spellName
 	if type(spellID) == "number" and C_Spell and C_Spell.GetSpellInfo then
-		local info = C_Spell.GetSpellInfo(spellID)
-		spellName = info and low(plain(info.name))
+		local okI, info = pcall(C_Spell.GetSpellInfo, spellID)
+		spellName = okI and type(info) == "table" and low(plain(info.name)) or nil
 	end
 	if not spellName then
 		local okN, name = pcall(UnitCastingInfo, unit)
@@ -329,9 +383,12 @@ local function myDebuffs()
 	if not (C_UnitAuras and C_UnitAuras.GetAuraDataByIndex) then return have end
 	for i = 1, 40 do
 		local ok, aura = pcall(C_UnitAuras.GetAuraDataByIndex, "player", i, "HARMFUL")
-		if not ok or not aura then break end
+		if not ok or isSecret(aura) or aura == nil then break end
+		-- A hidden name can still come with its spell ID, or the other way round.
 		local name = low(plain(aura.name))
 		if name then have[name] = true end
+		local id = plain(aura.spellId)
+		if type(id) == "number" then have["#" .. id] = true end
 	end
 	return have
 end
@@ -342,7 +399,7 @@ local function checkAuras()
 	for _, c in ipairs(fight.boss.calls) do
 		if c.aura then
 			have = have or myDebuffs()
-			local now = have[c.aura:lower()] or false
+			local now = have[c.aura:lower()] or (c.id and have["#" .. c.id]) or false
 			if now and not fight.auras[c] and forMe(c) then announce(c, nil, 5) end
 			fight.auras[c] = now
 		end
@@ -410,7 +467,7 @@ for _, e in ipairs({
 	"ENCOUNTER_START", "ENCOUNTER_END", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
 	"INSTANCE_ENCOUNTER_ENGAGE_UNIT", "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_CHANNEL_START",
 	"UNIT_SPELLCAST_SUCCEEDED", "UNIT_AURA", "CHAT_MSG_MONSTER_EMOTE", "CHAT_MSG_RAID_BOSS_EMOTE",
-	"CHAT_MSG_MONSTER_YELL",
+	"CHAT_MSG_MONSTER_YELL", "PLAYER_TARGET_CHANGED", "UPDATE_MOUSEOVER_UNIT", "NAME_PLATE_UNIT_ADDED",
 }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
@@ -418,7 +475,7 @@ end
 local combatAt, combatGen, scanning = 0, 0, false
 local function scanForBoss(gen, tries)
 	if gen ~= combatGen or fight or not InCombatLockdown() then scanning = false return end
-	local boss = findBoss()
+	local boss = findBoss() or (bossFrameUp() and recentlySpotted())
 	if boss then
 		scanning = false
 		startFight(boss, combatAt)
@@ -434,14 +491,18 @@ ev:SetScript("OnEvent", function(_, event, a, b, c)
 		return
 	end
 	if event == "ENCOUNTER_START" then
-		local boss = bossFor(b)
+		local boss = bossFor(b) or byEncounter(a) or findBoss() or recentlySpotted()
 		if boss then
 			fight = nil
 			startFight(boss, GetTime())
-		elseif not fight then
-			local found = findBoss()
-			if found then startFight(found, GetTime()) end
+			if bossFor(b) or findBoss() == boss then rememberEncounter(a, boss) end
 		end
+	elseif event == "PLAYER_TARGET_CHANGED" then
+		spot("target")
+	elseif event == "UPDATE_MOUSEOVER_UNIT" then
+		spot("mouseover")
+	elseif event == "NAME_PLATE_UNIT_ADDED" then
+		spot(plain(a) or "")
 	elseif event == "ENCOUNTER_END" then
 		stopFight()
 	elseif event == "PLAYER_REGEN_DISABLED" then
@@ -459,7 +520,7 @@ ev:SetScript("OnEvent", function(_, event, a, b, c)
 		end)
 	elseif event == "INSTANCE_ENCOUNTER_ENGAGE_UNIT" then
 		if not fight then
-			local boss = findBoss()
+			local boss = findBoss() or (bossFrameUp() and recentlySpotted())
 			if boss then startFight(boss, InCombatLockdown() and combatAt or GetTime()) end
 		end
 	elseif event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then
