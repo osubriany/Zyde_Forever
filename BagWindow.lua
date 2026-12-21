@@ -3854,10 +3854,17 @@ function syncBankRow()
 				buy:ClearAllPoints()
 				buy:SetPoint("TOPLEFT", x, 0)
 			else
+				-- No bag row: the spot it would use is where the items start, so
+				-- the + goes in the title bar, left of the bag toggle.
 				buy:SetParent(win)
 				buy:SetFrameLevel((win:GetFrameLevel() or 1) + 40)
+				buy:SetSize(22, 22)
 				buy:ClearAllPoints()
-				buy:SetPoint("TOPLEFT", PAD + x, -32)
+				if win.bagToggle then
+					buy:SetPoint("RIGHT", win.bagToggle, "LEFT", -6, 0)
+				else
+					buy:SetPoint("TOPLEFT", PAD + x, -32)
+				end
 			end
 			buy:Show()
 		else
@@ -4012,7 +4019,8 @@ local function buildBank()
 	end)
 	toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	win.bagToggle = toggle
-	win.title:SetWidth(INNER_W - 140 - 6 - 24 - 40 - 28)
+	-- Room for the bag toggle and the + beside it.
+	win.title:SetWidth(INNER_W - 140 - 6 - 24 - 40 - 28 - 28)
 	win.restackBtn = win.AddButton("Restack", 80, "Restack",
 		"Joins part stacks, then packs the bank and its bags into the same category order as the sorted bags. A reagent bag only takes crafting reagents. Empty slots end up last. The number is how many slots joining stacks would free.",
 		function() restack(bankBags()) end)
