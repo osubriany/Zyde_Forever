@@ -942,6 +942,11 @@ local function bankVisit()
 	if ns.isSecret(shown) or not shown then return false end
 	return true
 end
+-- A window where the bags must not re-sort by themselves: the item under the
+-- mouse would change just before a click.
+local function bagsHeld()
+	return bankVisit() or auctionHouseOpen() or tradeOpen() or mailOpen()
+end
 
 local function postToAuction(b)
 	local ah = AuctionHouseFrame
@@ -1340,7 +1345,6 @@ local function isBankBag(bag)
 	if bag > last and not (HAS_REAGENT and bag == REAGENT_BAG) then return true end
 	return false
 end
-local moveBySlot = {}
 local moveStale = true
 local function markMoveStale() moveStale = true end
 local function plainID(v)
@@ -1376,6 +1380,9 @@ local function buttonBagSlot(btn)
 	if bag == nil or slot == nil then return end
 	return bag, slot
 end
+local moveButton -- (in a block: the file is near Lua's 200-local limit)
+do
+local moveBySlot = {}
 local function keepMoveButton(btn)
 	local bag, slot = buttonBagSlot(btn)
 	if bag == nil then return end
@@ -1420,7 +1427,7 @@ local function rebuildMoveButtons()
 	pcall(scanMoveFrame, _G.BankPanel)
 	moveStale = false
 end
-local function moveButton(bag, slot)
+function moveButton(bag, slot)
 	if moveStale then rebuildMoveButtons() end
 	local row = moveBySlot[bag]
 	local btn = row and row[slot]
@@ -1429,6 +1436,7 @@ local function moveButton(bag, slot)
 		local ok, found = pcall(ContainerFrameUtil_GetItemButtonAndContainer, bag, slot)
 		if ok and isFrame(found) and found.Click then return found end
 	end
+end
 end
 
 -- The use spell on a quest item. Using the necklace once it is worn opens the
@@ -3035,6 +3043,11 @@ local bagsView, bankView
 -- coalesces layout work and defers protected button moves during combat.
 do
 	local lifetime, scheduled = 5 * 60, false
+	-- At a vendor, the bank, the auction house, the mailbox or in a trade the
+	-- items stay put. The bags sort once when that window closes.
+	local function resort()
+		if bagsHeld() or merchantOpen() then bagsView.dirty = true else bagsView:Changed() end
+	end
 	local function expire()
 		local now, nextExpiry = GetTime(), nil
 		for id, expiry in pairs(recentUntil) do
@@ -3046,7 +3059,7 @@ do
 		end
 		scheduled = nextExpiry ~= nil
 		if nextExpiry then C_Timer.After(nextExpiry - now, expire) end
-		if bagsView and not bagOrderOn() then bagsView:Changed() end
+		if bagsView and not bagOrderOn() then resort() end
 	end
 
 	function ns.RecentLoot(link)
@@ -3058,7 +3071,7 @@ do
 			scheduled = true
 			C_Timer.After(lifetime, expire)
 		end
-		bagsView:Changed()
+		resort()
 	end
 end
 local paintBankButton
@@ -4737,10 +4750,7 @@ local function allChanged()
 	-- and every bag event while any of them stays open, was re-sorting the
 	-- bags too. That rebuild flashes the bag window. The bank still sorts.
 	-- The bags sort once when the last of those windows closes.
-	local f = bankFrame()
-	local atBank = f and f.IsShown and f:IsShown()
-	if ns.isSecret(atBank) then atBank = false end
-	local holdBags = atBank or auctionHouseOpen() or tradeOpen() or mailOpen()
+	local holdBags = bagsHeld()
 	for _, v in pairs(views) do
 		if holdBags and v == bagsView then
 			-- Leave the sections alone when nothing moved. A bag-to-bank
@@ -4759,10 +4769,7 @@ end
 -- when the last of them closes. A window that is still open keeps the hold.
 local function releaseBags()
 	if not bagsView then return end
-	local f = bankFrame()
-	local atBank = f and f.IsShown and f:IsShown()
-	if ns.isSecret(atBank) then atBank = false end
-	if atBank or auctionHouseOpen() or tradeOpen() or mailOpen() then return end
+	if bagsHeld() then return end
 	bagsView:Changed()
 end
 
@@ -4807,7 +4814,12 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 		return
 	end
 	if event == "MERCHANT_CLOSED" then
-		if bagsView then bagsView.win.sellJunk:Hide() bagsView.win.Flow() end
+		if bagsView then
+			bagsView.win.sellJunk:Hide()
+			bagsView.win.Flow()
+			-- (Recent ran out while you were selling: sort now)
+			if bagsView.dirty then releaseBags() end
+		end
 		return
 	end
 	if event == "PLAYER_LOGIN" then install() return end
