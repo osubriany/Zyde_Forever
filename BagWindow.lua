@@ -2000,26 +2000,31 @@ function View:Repaint()
 	for i = 1, self.used do self:Paint(self.pool[i]) end
 end
 
-function View:SetTitle()
-	local r, g, bl = freeColor(self.free or 0)
-	local usage = usageLabel(self.free or 0, self.slots or 0)
-	local count = string.format("  |cff%02x%02x%02x%s|r", r * 255, g * 255, bl * 255, usage)
-	if self.stackKey == "bags" and (self.slots or 0) > 0 and (self.free or 0) > 0 then
-		local color = self.free <= 5 and "ff9926" or "65e6ad"
-		count = " |cffd9d9d9" .. usage .. "|r  |cff" .. color .. self.free .. " free|r"
+-- Use the same capacity and warning colors for bags, the bank and its last visit.
+local function storageTitle(name, free, slots, extra, tabNote)
+	free = type(free) == "number" and free or 0
+	slots = type(slots) == "number" and slots or 0
+	local usage = usageLabel(free, slots)
+	local count
+	if slots > 0 and free > 0 then
+		local color = free <= 5 and "ff9926" or "65e6ad"
+		count = " |cffd9d9d9" .. usage .. "|r  |cff" .. color .. free .. " free|r"
+	else
+		local r, g, bl = freeColor(free)
+		count = string.format("  |cff%02x%02x%02x%s|r", r * 255, g * 255, bl * 255, usage)
 	end
-	-- Specialty space stays separate from the general-purpose free count.
 	local more = {}
 	for _, kind in ipairs({ "reagent", "ammo", "soul", "special" }) do
-		local n = self.extraFree and self.extraFree[kind]
-		-- (a full quiver or ammo pouch is normal: only bags with room are listed)
-		if n and n > 0 then more[#more + 1] = n .. " " .. kind end
+		local n = extra and extra[kind]
+		if type(n) == "number" and n > 0 then more[#more + 1] = n .. " " .. kind end
 	end
+	if type(tabNote) == "string" and tabNote ~= "" then more[#more + 1] = tabNote end
 	local tail = #more > 0 and ("  |cff888888· " .. table.concat(more, " · ") .. "|r") or ""
-	if type(self.tabNote) == "string" and self.tabNote ~= "" then
-		tail = tail .. "  |cff888888·  " .. self.tabNote .. "|r"
-	end
-	self.win.title:SetText(self.titleText .. count .. tail)
+	return name .. count .. tail
+end
+
+function View:SetTitle()
+	self.win.title:SetText(storageTitle(self.titleText, self.free, self.slots, self.extraFree, self.tabNote))
 end
 
 function View:ContentTop()
@@ -4083,7 +4088,8 @@ local function buildBank()
 	toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	win.bagToggle = toggle
 	-- Room for the bag toggle and the + beside it.
-	win.title:SetWidth(INNER_W - 140 - 6 - 24 - 40 - 28 - 28)
+	win.search:SetWidth(105)
+	win.title:SetWidth(INNER_W - 105 - 6 - 24 - 40 - 28)
 	win.restackBtn = win.AddButton("Restack", 80, "Restack",
 		"Joins part stacks, then packs the bank and its bags into the same category order as the sorted bags. A reagent bag only takes crafting reagents. Empty slots end up last. The number is how many slots joining stacks would free.",
 		function() restack(bankBags()) end)
@@ -4355,7 +4361,7 @@ local function buildMemory()
 
 	win.title = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	win.title:SetPoint("TOPLEFT", PAD, -9)
-	win.title:SetWidth(INNER_W - 150)
+	win.title:SetWidth(INNER_W - 140 - 40)
 	win.title:SetJustifyH("LEFT")
 	win.title:SetWordWrap(false)
 	win.title:SetText("Bank")
@@ -4501,31 +4507,17 @@ local function buildMemory()
 		b:SetAlpha(show and 1 or 0.25)
 	end
 
+	local lastVisit = win.content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	lastVisit:SetPoint("TOPLEFT", 0, 0)
 	local laying = false
 	layoutMemory = function()
 		if laying or not win:IsShown() then return end
 		laying = true
 		local saved = savedBank()
-		local r, g, bl = freeColor(saved and saved.free or 0)
-		local free = saved and usageLabel(saved.free or 0, saved.slots or 0) or ""
-		local when, tail = "", ""
-		if saved and type(saved.at) == "number" then
-			when = "  |cff888888" .. date("%m/%d %I:%M%p", saved.at) .. "|r"
-		end
-		if saved and saved.extra then
-			local more = {}
-			for _, kind in ipairs({ "reagent", "ammo", "soul", "special" }) do
-				local n = saved.extra[kind]
-				if type(n) == "number" and n > 0 then more[#more + 1] = n .. " " .. kind end
-			end
-			if #more > 0 then tail = "  |cff888888· " .. table.concat(more, " · ") .. "|r" end
-		end
-		if saved then
-			win.title:SetText("Bank  " .. string.format("|cff%02x%02x%02x%s|r",
-				math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(bl * 255 + 0.5), free) .. tail .. when)
-		else
-			win.title:SetText("Bank")
-		end
+		win.title:SetText(saved and storageTitle("Bank", saved.free, saved.slots, saved.extra) or "Bank")
+		local dated = saved and type(saved.at) == "number"
+		lastVisit:SetShown(dated == true)
+		if dated then lastVisit:SetText("Last visit  " .. date("%m/%d %I:%M%p", saved.at)) end
 		for _, h in ipairs(heads) do h:Hide() end
 		for _, t in ipairs(labels) do t:Hide() end
 		for _, b in ipairs(pool) do b:Hide() end
@@ -4557,7 +4549,7 @@ local function buildMemory()
 				end)
 			end
 		end
-		local used, labelUsed, headUsed, y = 0, 0, 0, 0
+		local used, labelUsed, headUsed, y = 0, 0, 0, dated and LABEL_H + 4 or 0
 		local content = win.content
 		for _, sec in ipairs(SECTIONS) do
 			local groups = data[sec]
