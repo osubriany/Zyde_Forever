@@ -190,9 +190,10 @@ end
 -- Which section and group an item goes in.
 ---------------------------------------------------------------------------
 -- Upgrades comes first: gear that beats what you wear (the green arrow).
-local SECTIONS = { "Upgrades", "General", "Gear", "Consumables", "Profession" }
+local SECTIONS = { "Upgrades", "Recent", "General", "Gear", "Consumables", "Profession" }
 local ORDER = {
 	Upgrades = { "Weapons", "Armor" },
+	Recent = { "Recent" },
 	General = { "Perma", "Quest", "Junk", "Keys", "Other" },
 	Gear = { "Weapons", "Armor", "Bags", "Ammo" },
 	Consumables = { "Food & drink", "Potions", "Bandages", "Scrolls", "Other" },
@@ -395,7 +396,7 @@ local function scan(bag, slot, info)
 			end
 		end
 	end
-	local name, _, _, _, reqLevel, _, _, _, equipLoc, _, sellPrice, classID, _, bindType = ns.safe(getInfoAny, info.hyperlink or info.itemID)
+	local name, _, _, _, reqLevel, _, _, _, equipLoc, _, sellPrice, classID, subclassID, bindType = ns.safe(getInfoAny, info.hyperlink or info.itemID)
 	if type(name) ~= "string" or ns.isSecret(name) then
 		-- Not loaded yet. Remember the id so the next info event can re-sort once.
 		local id = info.itemID
@@ -409,7 +410,11 @@ local function scan(bag, slot, info)
 	local req = (not ns.isSecret(reqLevel) and type(reqLevel) == "number") and reqLevel or nil
 	local cls = (not ns.isSecret(classID) and type(classID) == "number") and classID or nil
 	if req and req > 1 and (cls == 2 or (cls == 4 and loc ~= "")) then c.req = req end
-	c.upgrade = ns.BagItemUpgrade and ns.BagItemUpgrade(bag, slot, info.hyperlink) or nil
+	if loc == "INVTYPE_BAG" and cls == 1 and not ns.isSecret(subclassID) and subclassID == 0 then
+		c.bagSize = ns.CarriedBagSize(data)
+	else
+		c.upgrade = ns.BagItemUpgrade and ns.BagItemUpgrade(bag, slot, info.hyperlink) or nil
+	end
 	scanCache[key] = c
 	return c
 end
@@ -474,7 +479,8 @@ local function setMarks(b, info)
 	if icon then
 		if c.red and not c.locked then icon:SetVertexColor(1, 0.3, 0.3) else icon:SetVertexColor(1, 1, 1) end
 	end
-	m.arrow:SetShown(c.upgrade ~= nil and not c.red)
+	local bagUpgrade = c.bagSize and bag >= 0 and bag <= LAST_BAG and ns.IsBagUpgrade(c.bagSize)
+	m.arrow:SetShown(not c.red and (c.upgrade ~= nil or bagUpgrade == true))
 	-- Top left, one of: upgrade arrow, auctioneer (sell it on the AH), coin
 	-- (junk that sells, or the vendor advice says "Vendor it").
 	local verdict = ns.Vendor and ns.Vendor.Verdict and ns.Vendor.Verdict(bag, slot)
@@ -669,6 +675,9 @@ local function firstEmpty(bags, ordinaryOnly)
 	return pick
 end
 
+-- Track item types so a combined stack stays together when more drops.
+local recentUntil = {}
+
 -- Every filled slot of these bags, sorted into section -> group -> list.
 -- Also returns the free slots in ordinary bags, special-bag free counts, and
 -- one real empty slot when any shown bag still has room.
@@ -680,6 +689,7 @@ local function gather(bags, which)
 		table.insert(out[sec][group], entry)
 	end
 	local tally = {}
+	local now = which == "bags" and not bagOrderOn() and GetTime()
 	for _, bag in ipairs(bags) do
 		for slot = 1, numSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -691,6 +701,11 @@ local function gather(bags, which)
 				if sec == "Gear" and (group == "Weapons" or group == "Armor") then
 					local c = scan(bag, slot, info)
 					if c.upgrade ~= nil and not c.red then sec = "Upgrades" end
+				end
+				-- Keep upgrades first, pinned items in place and the key toggle intact.
+				local expiry = now and recentUntil[info.itemID]
+				if expiry and expiry > now and sec ~= "Upgrades" and group ~= "Perma" and group ~= "Keys" then
+					sec, group = "Recent", "Recent"
 				end
 				add(sec, group, { bag = bag, slot = slot, info = info, name = nameOf(info) })
 				-- (for Restack's count, in the same pass)
@@ -727,10 +742,14 @@ local function gather(bags, which)
 		end
 	end
 	-- Same items next to each other, best quality first.
-	for _, groups in pairs(out) do
+	for section, groups in pairs(out) do
 		for g, list in pairs(groups) do
 			if g ~= "Empty" then
 				table.sort(list, function(a, b)
+					if section == "Recent" then
+						local ta, tb = recentUntil[a.info.itemID], recentUntil[b.info.itemID]
+						if ta ~= tb then return ta > tb end
+					end
 					local qa, qb = a.info.quality or 0, b.info.quality or 0
 					if qa ~= qb then return qa > qb end
 					if a.name ~= b.name then return a.name < b.name end
@@ -1981,21 +2000,31 @@ function View:Repaint()
 	for i = 1, self.used do self:Paint(self.pool[i]) end
 end
 
-function View:SetTitle()
-	local r, g, bl = freeColor(self.free or 0)
-	local free = usageLabel(self.free or 0, self.slots or 0)
-	-- "30 free  ·  12 reagent": special bags after the ordinary count, in gray.
+-- Use the same capacity and warning colors for bags, the bank and its last visit.
+local function storageTitle(name, free, slots, extra, tabNote)
+	free = type(free) == "number" and free or 0
+	slots = type(slots) == "number" and slots or 0
+	local usage = usageLabel(free, slots)
+	local count
+	if slots > 0 and free > 0 then
+		local color = free <= 5 and "ff9926" or "65e6ad"
+		count = " |cffd9d9d9" .. usage .. "|r  |cff" .. color .. free .. " free|r"
+	else
+		local r, g, bl = freeColor(free)
+		count = string.format("  |cff%02x%02x%02x%s|r", r * 255, g * 255, bl * 255, usage)
+	end
 	local more = {}
 	for _, kind in ipairs({ "reagent", "ammo", "soul", "special" }) do
-		local n = self.extraFree and self.extraFree[kind]
-		-- (a full quiver or ammo pouch is normal: only bags with room are listed)
-		if n and n > 0 then more[#more + 1] = n .. " " .. kind end
+		local n = extra and extra[kind]
+		if type(n) == "number" and n > 0 then more[#more + 1] = n .. " " .. kind end
 	end
+	if type(tabNote) == "string" and tabNote ~= "" then more[#more + 1] = tabNote end
 	local tail = #more > 0 and ("  |cff888888· " .. table.concat(more, " · ") .. "|r") or ""
-	if type(self.tabNote) == "string" and self.tabNote ~= "" then
-		tail = tail .. "  |cff888888·  " .. self.tabNote .. "|r"
-	end
-	self.win.title:SetText(self.titleText .. string.format("  |cff%02x%02x%02x%s|r", r * 255, g * 255, bl * 255, free) .. tail)
+	return name .. count .. tail
+end
+
+function View:SetTitle()
+	self.win.title:SetText(storageTitle(self.titleText, self.free, self.slots, self.extraFree, self.tabNote))
 end
 
 function View:ContentTop()
@@ -2128,13 +2157,16 @@ function View:Layout()
 						y = y + rowH + 6
 						rowH = 0
 					end
-					labelUsed = labelUsed + 1
-					local l = self:Label(labelUsed)
-					l:ClearAllPoints()
-					l:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
-					l:SetWidth(math.max(w, S))
-					l:SetText(g)
-					l:Show()
+					local labelH = sec == "Recent" and 0 or LABEL_H
+					if labelH > 0 then
+						labelUsed = labelUsed + 1
+						local l = self:Label(labelUsed)
+						l:ClearAllPoints()
+						l:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
+						l:SetWidth(math.max(w, S))
+						l:SetText(g)
+						l:Show()
+					end
 					for i, e in ipairs(list) do
 						used = used + 1
 						local b = self:Button(used)
@@ -2151,12 +2183,12 @@ function View:Layout()
 						b.realSlot = false
 						local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
 						b:ClearAllPoints()
-						b:SetPoint("TOPLEFT", content, "TOPLEFT", x + col * (S + GAP), -(y + LABEL_H + row * (S + GAP)))
+						b:SetPoint("TOPLEFT", content, "TOPLEFT", x + col * (S + GAP), -(y + labelH + row * (S + GAP)))
 						b:Show()
 						self:Paint(b)
 					end
 					local rows = math.ceil(#list / cols)
-					rowH = math.max(rowH, LABEL_H + rows * (S + GAP) - GAP)
+					rowH = math.max(rowH, labelH + rows * (S + GAP) - GAP)
 					x = x + w + GROUP_GAP
 				end
 				y = y + rowH + 10
@@ -2998,6 +3030,37 @@ end
 -- Your bags
 ---------------------------------------------------------------------------
 local bagsView, bankView
+
+-- One timer for the next expiry, even during a burst of loot. Changed()
+-- coalesces layout work and defers protected button moves during combat.
+do
+	local lifetime, scheduled = 5 * 60, false
+	local function expire()
+		local now, nextExpiry = GetTime(), nil
+		for id, expiry in pairs(recentUntil) do
+			if expiry <= now then
+				recentUntil[id] = nil
+			elseif not nextExpiry or expiry < nextExpiry then
+				nextExpiry = expiry
+			end
+		end
+		scheduled = nextExpiry ~= nil
+		if nextExpiry then C_Timer.After(nextExpiry - now, expire) end
+		if bagsView and not bagOrderOn() then bagsView:Changed() end
+	end
+
+	function ns.RecentLoot(link)
+		if not bagsView or not on() or bagOrderOn() then return end
+		local id = tonumber(link:match("|Hitem:(%d+)"))
+		if not id then return end
+		recentUntil[id] = GetTime() + lifetime
+		if not scheduled then
+			scheduled = true
+			C_Timer.After(lifetime, expire)
+		end
+		bagsView:Changed()
+	end
+end
 local paintBankButton
 
 local function bagRowShown() return db().bagSlotsShown and true or false end
@@ -3151,7 +3214,11 @@ local function buildBags()
 	win.bagRow:SetPoint("TOPLEFT", PAD, -32)
 	win.bagRow:SetSize(INNER_W, S)
 	win.bagSlots = {}
-	for bag = 1, LAST_BAG do win.bagSlots[#win.bagSlots + 1] = bagSlot(v, bag, (bag - 1) * (S + GAP)) end
+	for bag = 1, LAST_BAG do
+		local button = bagSlot(v, bag, (bag - 1) * (S + GAP))
+		win.bagSlots[bag] = button
+		ns.AttachBagWarnings(button, bag)
+	end
 	-- The reagent bag, a little apart from the others.
 	if HAS_REAGENT then win.bagSlots[#win.bagSlots + 1] = bagSlot(v, REAGENT_BAG, LAST_BAG * (S + GAP) + 10) end
 	local toggle = CreateFrame("Button", nil, win)
@@ -3173,8 +3240,9 @@ local function buildBags()
 		GameTooltip:Show()
 	end)
 	toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	-- Room for the key button, so the title stops before it.
-	win.title:SetWidth(INNER_W - 140 - 6 - 24 - 40 - 26)
+	-- Allow the usage, free count and reagent space to fit before the keys button.
+	win.search:SetWidth(105)
+	win.title:SetWidth(INNER_W - 105 - 6 - 24 - 40 - 26)
 	local keysBtn = CreateFrame("Button", nil, win)
 	keysBtn:SetSize(22, 22)
 	keysBtn:SetPoint("RIGHT", toggle, "LEFT", -2, 0)
@@ -4020,7 +4088,8 @@ local function buildBank()
 	toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
 	win.bagToggle = toggle
 	-- Room for the bag toggle and the + beside it.
-	win.title:SetWidth(INNER_W - 140 - 6 - 24 - 40 - 28 - 28)
+	win.search:SetWidth(105)
+	win.title:SetWidth(INNER_W - 105 - 6 - 24 - 40 - 28)
 	win.restackBtn = win.AddButton("Restack", 80, "Restack",
 		"Joins part stacks, then packs the bank and its bags into the same category order as the sorted bags. A reagent bag only takes crafting reagents. Empty slots end up last. The number is how many slots joining stacks would free.",
 		function() restack(bankBags()) end)
@@ -4292,7 +4361,7 @@ local function buildMemory()
 
 	win.title = win:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 	win.title:SetPoint("TOPLEFT", PAD, -9)
-	win.title:SetWidth(INNER_W - 150)
+	win.title:SetWidth(INNER_W - 140 - 40)
 	win.title:SetJustifyH("LEFT")
 	win.title:SetWordWrap(false)
 	win.title:SetText("Bank")
@@ -4438,31 +4507,17 @@ local function buildMemory()
 		b:SetAlpha(show and 1 or 0.25)
 	end
 
+	local lastVisit = win.content:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+	lastVisit:SetPoint("TOPLEFT", 0, 0)
 	local laying = false
 	layoutMemory = function()
 		if laying or not win:IsShown() then return end
 		laying = true
 		local saved = savedBank()
-		local r, g, bl = freeColor(saved and saved.free or 0)
-		local free = saved and usageLabel(saved.free or 0, saved.slots or 0) or ""
-		local when, tail = "", ""
-		if saved and type(saved.at) == "number" then
-			when = "  |cff888888" .. date("%m/%d %I:%M%p", saved.at) .. "|r"
-		end
-		if saved and saved.extra then
-			local more = {}
-			for _, kind in ipairs({ "reagent", "ammo", "soul", "special" }) do
-				local n = saved.extra[kind]
-				if type(n) == "number" and n > 0 then more[#more + 1] = n .. " " .. kind end
-			end
-			if #more > 0 then tail = "  |cff888888· " .. table.concat(more, " · ") .. "|r" end
-		end
-		if saved then
-			win.title:SetText("Bank  " .. string.format("|cff%02x%02x%02x%s|r",
-				math.floor(r * 255 + 0.5), math.floor(g * 255 + 0.5), math.floor(bl * 255 + 0.5), free) .. tail .. when)
-		else
-			win.title:SetText("Bank")
-		end
+		win.title:SetText(saved and storageTitle("Bank", saved.free, saved.slots, saved.extra) or "Bank")
+		local dated = saved and type(saved.at) == "number"
+		lastVisit:SetShown(dated == true)
+		if dated then lastVisit:SetText("Last visit  " .. date("%m/%d %I:%M%p", saved.at)) end
 		for _, h in ipairs(heads) do h:Hide() end
 		for _, t in ipairs(labels) do t:Hide() end
 		for _, b in ipairs(pool) do b:Hide() end
@@ -4494,7 +4549,7 @@ local function buildMemory()
 				end)
 			end
 		end
-		local used, labelUsed, headUsed, y = 0, 0, 0, 0
+		local used, labelUsed, headUsed, y = 0, 0, 0, dated and LABEL_H + 4 or 0
 		local content = win.content
 		for _, sec in ipairs(SECTIONS) do
 			local groups = data[sec]
@@ -4836,6 +4891,10 @@ end)
 
 if ns.OnFeatureChanged then
 	ns.OnFeatureChanged(function(key)
+		if key == "bagWarnings" or key == "gear" then
+			ns.BagWindowRepaint()
+			return
+		end
 		if key ~= "bagOrder" then return end
 		for _, v in ipairs({ bagsView, bankView }) do
 			if v then

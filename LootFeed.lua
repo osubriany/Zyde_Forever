@@ -666,7 +666,10 @@ ev:SetScript("OnEvent", function(_, event, msg, arg2)
 	if type(msg) ~= "string" then return end
 	if event == "CHAT_MSG_LOOT" then
 		local link, n = readLoot(msg)
-		if link and link:find("|Hitem:", 1, true) then show(link, n) end
+		if link and link:find("|Hitem:", 1, true) then
+			if ns.RecentLoot then ns.RecentLoot(link) end
+			show(link, n)
+		end
 	elseif event == "CHAT_MSG_MONEY" then
 		-- Only your own share: "You loot ..." or "Your share of the loot is ...".
 		local own = (YOU_LOOT_MONEY and msg:match(toPattern(YOU_LOOT_MONEY) or "^$"))

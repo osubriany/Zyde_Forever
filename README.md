@@ -66,6 +66,7 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
 - **Character screen gear**:
   - Rarity borders and item levels on your gear.
   - A green arrow on a slot when your bags hold an upgrade for it.
+  - **Bag upgrades** checks regular bags by capacity. The target starts at 8 slots at level 10 and rises by 2 every 10 levels, up to 16. Orange means 1–2 slots short, red means 3 or more. A green arrow points out a larger usable bag in your inventory. Specialty bags are exempt.
   - Empty slots stay a quiet gray unless your bags can fill them.
   - Your average item level in the window's header.
 
@@ -106,6 +107,7 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
 - **Questie drop chances** (Questie): the drop % and your odds of getting the item on your next kill, under Questie's nameplate icon.
 
 ### Bags & vendors
+- **Recent** shows your loot from the last five minutes above General, newest first. Looting more of an item brings its stacks back to the front. Upgrades, Perma and Keys keep their places. The section clears on reload and stays out of the bank and Bag order view.
 - **Scrap list**: when your bags are full, the three cheapest items to throw away. Right-click one to keep it.
 - **Vendor / auction advice** (AHledger): "Vendor it", "Auction it" or "Keep" in item tooltips, at merchants and at the auction house. Hold Shift for the details. At the auction house its "Post on the AH" list takes the spot of AHledger's posting panel, which stays hidden while it's up.
 

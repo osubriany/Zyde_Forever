@@ -77,6 +77,58 @@ local function setGlow(t, r, g, b)
 	t[4]:SetGradient("HORIZONTAL", clear, solid) -- right
 end
 
+local function createIndicators(f)
+	-- Upgrade flag: a "!" in the top-right corner (see gearFlag below).
+	f.flag = f:CreateFontString(nil, "OVERLAY")
+	f.flag:SetFont(STANDARD_TEXT_FONT, 16, "THICKOUTLINE")
+	f.flag:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
+	f.flag:SetText("!")
+	f.flag:Hide()
+
+	-- Upgrade waiting in your bags: a green arrow in the top-left corner.
+	f.arrow = f:CreateTexture(nil, "OVERLAY", nil, 3)
+	f.arrow:SetSize(14, 14)
+	f.arrow:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
+	f.arrow:SetTexture("Interface\\Buttons\\UI-MicroStream-Green")
+	f.arrow:Hide()
+end
+
+local function addUpgradeLines(f)
+	local added = false
+	if f.flagText and f.flag:IsShown() then
+		GameTooltip:AddLine(" ")
+		GameTooltip:AddLine(f.flagText, f.flagR, f.flagG, f.flagB, true)
+		added = true
+	end
+	if f.upgradeText and f.arrow:IsShown() then
+		if not added then GameTooltip:AddLine(" ") end
+		GameTooltip:AddLine(f.upgradeText, 0.35, 1, 0.35, true)
+		added = true
+	end
+	if added and not f.bag then GameTooltip:Show() end
+end
+
+-- Append during the item's own layout. Deferring a frame makes the tooltip
+-- shrink and grow on every refresh while the mouse stays over a bag.
+local function bagTooltip(tip)
+	if tip ~= GameTooltip then return end
+	local owner = tip:GetOwner()
+	local f = owner and owner.zydeBorder
+	if not (f and f.bag and f:IsShown() and (f.flagText or f.upgradeText)) then return end
+	-- Some refreshes leave the existing lines in place.
+	for i = 1, tip:NumLines() do
+		local line = _G["GameTooltipTextLeft" .. i]
+		local text = line and line:GetText()
+		if not isSecret(text) and text and text == (f.flagText or f.upgradeText) then return end
+	end
+	addUpgradeLines(f)
+end
+if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then
+	TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, bagTooltip)
+elseif GameTooltip then
+	pcall(GameTooltip.HookScript, GameTooltip, "OnTooltipSetItem", bagTooltip)
+end
+
 local function getBorder(button)
 	if button.zydeBorder then return button.zydeBorder end
 	local f = CreateFrame("Frame", nil, button)
@@ -107,38 +159,14 @@ local function getBorder(button)
 	if font then f.ilvl:SetFont(font, (size or 11), "OUTLINE") end
 	f.ilvl:SetShadowOffset(0, 0)
 
-	-- Upgrade flag: a "!" in the top-right corner (see gearFlag below).
-	f.flag = f:CreateFontString(nil, "OVERLAY")
-	f.flag:SetFont(STANDARD_TEXT_FONT, 16, "THICKOUTLINE")
-	f.flag:SetPoint("TOPRIGHT", f, "TOPRIGHT", -1, -1)
-	f.flag:SetText("!")
-	f.flag:Hide()
-
-	-- Upgrade waiting in your bags: a green arrow in the top-left corner.
-	f.arrow = f:CreateTexture(nil, "OVERLAY", nil, 3)
-	f.arrow:SetSize(14, 14)
-	f.arrow:SetPoint("TOPLEFT", f, "TOPLEFT", 1, -1)
-	f.arrow:SetTexture("Interface\\Buttons\\UI-MicroStream-Green")
-	f.arrow:Hide()
+	createIndicators(f)
 
 	-- Hide Blizzard's quality border on this slot so only ours shows.
 	if button.IconBorder then fade(button.IconBorder) end
 
-	-- Add the flag's reason and any bag upgrade to the slot's tooltip.
 	button:HookScript("OnEnter", function()
 		if not GameTooltip:IsOwned(button) then return end
-		local added = false
-		if f.flagText and f.flag:IsShown() then
-			GameTooltip:AddLine(" ")
-			GameTooltip:AddLine(f.flagText, f.flagR, f.flagG, f.flagB, true)
-			added = true
-		end
-		if f.upgradeText and f.arrow:IsShown() then
-			if not added then GameTooltip:AddLine(" ") end
-			GameTooltip:AddLine(f.upgradeText, 0.35, 1, 0.35, true)
-			added = true
-		end
-		if added then GameTooltip:Show() end
+		if not f.bag then addUpgradeLines(f) end
 	end)
 
 	button.zydeBorder = f
@@ -229,8 +257,8 @@ local EQUIP_SLOTS = {
 local bagUpgrades = {} -- slot -> { link, pct (GearAdvisor) or gain (item levels) }
 
 -- Red text in the item's tooltip (level, armor type, class...) = can't wear it now.
-local function wearableNow(bag, slot)
-	local data = C_TooltipInfo and C_TooltipInfo.GetBagItem and safe(C_TooltipInfo.GetBagItem, bag, slot)
+local function wearableNow(bag, slot, data)
+	data = data or C_TooltipInfo and C_TooltipInfo.GetBagItem and safe(C_TooltipInfo.GetBagItem, bag, slot)
 	for _, line in ipairs(data and data.lines or {}) do
 		for _, side in ipairs({ { line.leftText, line.leftColor }, { line.rightText, line.rightColor } }) do
 			local text, c = side[1], side[2]
@@ -240,6 +268,59 @@ local function wearableNow(bag, slot)
 		end
 	end
 	return true
+end
+
+-- Equipped bag buttons also pass through PaperDollItemSlotButton_Update.
+local bagSlots = {}
+local toInventory = (C_Container and C_Container.ContainerIDToInventoryID) or ContainerIDToInventoryID
+for bag = 1, (NUM_BAG_SLOTS or 4) do
+	bagSlots[safe(toInventory, bag) or (19 + bag)] = bag
+end
+
+local function bagFlag(size)
+	local level = UnitLevel("player")
+	if isSecret(level) or not level or level < 10 then return end
+	-- Aim for 8 slots at 10, then two more per decade, up to 16.
+	local goal = math.min(16, 6 + 2 * math.floor(level / 10))
+	if size >= goal then return end
+	local reason = ("%d-slot bag. Consider upgrading to %d slots."):format(size, goal)
+	if size < goal - 2 then return 1, 0.2, 0.2, reason end
+	return 1, 0.6, 0.15, reason
+end
+
+-- Unequipped bags have no container ID. Read capacity from their tooltip.
+function ns.CarriedBagSize(data)
+	for _, line in ipairs(data and data.lines or {}) do
+		local text = line.leftText
+		if not isSecret(text) and type(text) == "string" then
+			local size = text:match("^(%d+)[ %-]Slot Bag")
+			if size then return tonumber(size) end
+		end
+	end
+end
+
+-- Cache even a negative result. Only unresolved items need an item-info retry.
+local bestBag, bagsDirty = nil, true
+local waitingItems = {}
+local function scanCarriedBags()
+	bestBag = nil
+	wipe(waitingItems)
+	local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+	for _, info in ipairs(ns.Bags.items()) do
+		local _, _, _, equipLoc, _, class, subclass = safe(instant, info.itemID)
+		-- Container / Bag excludes profession bags, soul bags and quivers.
+		if not class then
+			waitingItems[info.itemID] = true
+		elseif equipLoc == "INVTYPE_BAG" and class == 1 and subclass == 0 then
+			local data = C_TooltipInfo and safe(C_TooltipInfo.GetBagItem, info.bag, info.slot)
+			local size = ns.CarriedBagSize(data)
+			if not size or not info.hyperlink then
+				waitingItems[info.itemID] = true
+			elseif (not bestBag or size > bestBag.size) and wearableNow(info.bag, info.slot, data) then
+				bestBag = { size = size, link = info.hyperlink }
+			end
+		end
+	end
 end
 
 local function scanBagUpgrades()
@@ -312,6 +393,51 @@ end
 -- through it to the protected slot, so the border steps aside until the fight ends.
 local COMBAT_SWAP = { [0] = true, [16] = true, [17] = true, [18] = true }
 
+local function equippedBagSize(bag)
+	local _, family = safe(C_Container.GetContainerNumFreeSlots, bag)
+	local size = safe(C_Container.GetContainerNumSlots, bag)
+	if isSecret(family) or family ~= 0 or isSecret(size) or not size or size <= 0 then return end
+	return size
+end
+
+-- Compare at paint time so swapping equipped bags cannot leave a stale arrow.
+function ns.IsBagUpgrade(size)
+	if not (F("gear") and F("bagWarnings") and C_Container) then return false end
+	for _, bag in pairs(bagSlots) do
+		local current = equippedBagSize(bag)
+		if current and size > current then return true end
+	end
+	return false
+end
+
+local function updateBagBorder(f, bag)
+	f.bag = bag
+	if f.ilvl then f.ilvl:Hide() end
+	f.arrow:Hide()
+	f.upgradeText = nil
+	showFlag(f, nil)
+	if not (bag and F("gear") and F("bagWarnings") and C_Container) then return end
+	local size = equippedBagSize(bag)
+	if not size then return end
+	showFlag(f, bagFlag(size))
+	if bestBag and bestBag.size > size then
+		f.upgradeText = ("Upgrade in your bags: %s (+%d slots)"):format(bestBag.link, bestBag.size - size)
+		f.arrow:Show()
+	end
+end
+
+-- The custom bag row keeps its own slot count and click handlers.
+local bagRowIndicators = {}
+function ns.AttachBagWarnings(button, bag)
+	local f = CreateFrame("Frame", nil, button)
+	f:SetAllPoints(button)
+	f:EnableMouse(false)
+	createIndicators(f)
+	button.zydeBorder = f
+	bagRowIndicators[bag] = f
+	updateBagBorder(f, bag)
+end
+
 local function updateSlotBorder(button)
 	if not button or not button.GetID then return end
 	local slot = button:GetID()
@@ -353,6 +479,11 @@ local function updateSlotBorder(button)
 	local r, g, b = qualityColor(q)
 	for _, tex in ipairs(f.edge) do tex:SetColorTexture(r, g, b, 1) end
 	setGlow(f.glow, r, g, b)
+	if bagSlots[slot] or button == CharacterReagentBag0Slot then
+		updateBagBorder(f, bagSlots[slot])
+		f:Show()
+		return
+	end
 	f.arrow:SetShown(up ~= nil)
 	f.upgradeText = up and upgradeLine(up) or nil
 
@@ -400,11 +531,23 @@ local function updateLevelText()
 end
 if PaperDollFrame_SetLevel then hooksecurefunc("PaperDollFrame_SetLevel", updateLevelText) end
 
+local function updateBagButtons()
+	if bagsDirty and F("gear") and F("bagWarnings") then
+		bagsDirty = not pcall(scanCarriedBags)
+	end
+	for _, bag in pairs(bagSlots) do
+		updateSlotBorder(_G["CharacterBag" .. (bag - 1) .. "Slot"])
+	end
+	updateSlotBorder(CharacterReagentBag0Slot)
+	for bag, f in pairs(bagRowIndicators) do updateBagBorder(f, bag) end
+end
+
 local function updateAllGearBorders()
 	if F("gear") then pcall(scanBagUpgrades) end
 	for _, name in ipairs(GEAR_SLOTS) do
 		updateSlotBorder(_G["Character" .. name .. "Slot"])
 	end
+	updateBagButtons()
 	updateLevelText()
 	-- The game's average can lag a moment behind a gear change: look again.
 	C_Timer.After(0.5, updateLevelText)
@@ -413,7 +556,21 @@ end
 if PaperDollItemSlotButton_Update then
 	hooksecurefunc("PaperDollItemSlotButton_Update", updateSlotBorder)
 end
-ns.OnFeatureChanged(function(key) if key == "gear" then updateAllGearBorders() end end)
+ns.OnFeatureChanged(function(key)
+	if key == "gear" or key == "bagWarnings" then
+		bagsDirty = true
+		updateAllGearBorders()
+	end
+end)
+
+-- Bag buttons stay visible even with the character window closed.
+local function refreshInventory()
+	if CharacterFrame and CharacterFrame:IsShown() then
+		updateAllGearBorders()
+	elseif F("gear") and F("bagWarnings") then
+		updateBagButtons()
+	end
+end
 
 local gearEvents = CreateFrame("Frame")
 gearEvents:RegisterEvent("PLAYER_EQUIPMENT_CHANGED")
@@ -423,18 +580,33 @@ gearEvents:RegisterEvent("PLAYER_LOGIN")
 gearEvents:RegisterEvent("BAG_UPDATE_DELAYED")
 gearEvents:RegisterEvent("PLAYER_REGEN_DISABLED")
 gearEvents:RegisterEvent("PLAYER_REGEN_ENABLED")
-gearEvents:SetScript("OnEvent", function(_, event)
+gearEvents:SetScript("OnEvent", function(_, event, itemID, success)
+	if event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED" then
+		-- Only swappable slots have combat-specific borders.
+		for _, name in ipairs({ "MainHand", "SecondaryHand", "Ranged", "Ammo" }) do
+			updateSlotBorder(_G["Character" .. name .. "Slot"])
+		end
+		return
+	end
+	if event == "BAG_UPDATE_DELAYED" or event == "PLAYER_LEVEL_UP" or event == "PLAYER_LOGIN" then
+		bagsDirty = true
+	end
 	if event == "PLAYER_LOGIN" and CharacterFrame then
 		CharacterFrame:HookScript("OnShow", updateAllGearBorders)
 	end
-	-- Item info and bag changes only matter while the character window is open.
-	if (event == "GET_ITEM_INFO_RECEIVED" or event == "BAG_UPDATE_DELAYED")
-		and not (CharacterFrame and CharacterFrame:IsShown()) then return end
+	if event == "BAG_UPDATE_DELAYED" then return refreshInventory() end
 	-- Item info arrives in bursts (one event per item): redraw once, a moment after.
 	if event == "GET_ITEM_INFO_RECEIVED" then
+		if not isSecret(itemID) and waitingItems[itemID] and success ~= false then
+			waitingItems[itemID] = nil
+			bagsDirty = true
+			ns.Bags.invalidate()
+		elseif not (CharacterFrame and CharacterFrame:IsShown()) then
+			return
+		end
 		if gearEvents.pending then return end
 		gearEvents.pending = true
-		C_Timer.After(0.2, function() gearEvents.pending = nil updateAllGearBorders() end)
+		C_Timer.After(0.2, function() gearEvents.pending = nil refreshInventory() end)
 		return
 	end
 	updateAllGearBorders()
