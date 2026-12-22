@@ -66,6 +66,7 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
 - **Character screen gear**:
   - Rarity borders and item levels on your gear.
   - A green arrow on a slot when your bags hold an upgrade for it.
+  - **Bag upgrades** checks regular bags by capacity. The target starts at 8 slots at level 10 and rises by 2 every 10 levels, up to 16. Orange means 1–2 slots short, red means 3 or more. A green arrow points out a larger usable bag in your inventory. Specialty bags are exempt.
   - Empty slots stay a quiet gray unless your bags can fill them.
   - Your average item level in the window's header.
 

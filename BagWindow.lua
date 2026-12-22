@@ -395,7 +395,7 @@ local function scan(bag, slot, info)
 			end
 		end
 	end
-	local name, _, _, _, reqLevel, _, _, _, equipLoc, _, sellPrice, classID, _, bindType = ns.safe(getInfoAny, info.hyperlink or info.itemID)
+	local name, _, _, _, reqLevel, _, _, _, equipLoc, _, sellPrice, classID, subclassID, bindType = ns.safe(getInfoAny, info.hyperlink or info.itemID)
 	if type(name) ~= "string" or ns.isSecret(name) then
 		-- Not loaded yet. Remember the id so the next info event can re-sort once.
 		local id = info.itemID
@@ -409,7 +409,11 @@ local function scan(bag, slot, info)
 	local req = (not ns.isSecret(reqLevel) and type(reqLevel) == "number") and reqLevel or nil
 	local cls = (not ns.isSecret(classID) and type(classID) == "number") and classID or nil
 	if req and req > 1 and (cls == 2 or (cls == 4 and loc ~= "")) then c.req = req end
-	c.upgrade = ns.BagItemUpgrade and ns.BagItemUpgrade(bag, slot, info.hyperlink) or nil
+	if loc == "INVTYPE_BAG" and cls == 1 and not ns.isSecret(subclassID) and subclassID == 0 then
+		c.bagSize = ns.CarriedBagSize(data)
+	else
+		c.upgrade = ns.BagItemUpgrade and ns.BagItemUpgrade(bag, slot, info.hyperlink) or nil
+	end
 	scanCache[key] = c
 	return c
 end
@@ -474,7 +478,8 @@ local function setMarks(b, info)
 	if icon then
 		if c.red and not c.locked then icon:SetVertexColor(1, 0.3, 0.3) else icon:SetVertexColor(1, 1, 1) end
 	end
-	m.arrow:SetShown(c.upgrade ~= nil and not c.red)
+	local bagUpgrade = c.bagSize and bag >= 0 and bag <= LAST_BAG and ns.IsBagUpgrade(c.bagSize)
+	m.arrow:SetShown(not c.red and (c.upgrade ~= nil or bagUpgrade == true))
 	-- Top left, one of: upgrade arrow, auctioneer (sell it on the AH), coin
 	-- (junk that sells, or the vendor advice says "Vendor it").
 	local verdict = ns.Vendor and ns.Vendor.Verdict and ns.Vendor.Verdict(bag, slot)
@@ -1983,8 +1988,13 @@ end
 
 function View:SetTitle()
 	local r, g, bl = freeColor(self.free or 0)
-	local free = usageLabel(self.free or 0, self.slots or 0)
-	-- "30 free  ·  12 reagent": special bags after the ordinary count, in gray.
+	local usage = usageLabel(self.free or 0, self.slots or 0)
+	local count = string.format("  |cff%02x%02x%02x%s|r", r * 255, g * 255, bl * 255, usage)
+	if self.stackKey == "bags" and (self.slots or 0) > 0 and (self.free or 0) > 0 then
+		local color = self.free <= 5 and "ff9926" or "65e6ad"
+		count = " |cffd9d9d9" .. usage .. "|r  |cff" .. color .. self.free .. " free|r"
+	end
+	-- Specialty space stays separate from the general-purpose free count.
 	local more = {}
 	for _, kind in ipairs({ "reagent", "ammo", "soul", "special" }) do
 		local n = self.extraFree and self.extraFree[kind]
@@ -1995,7 +2005,7 @@ function View:SetTitle()
 	if type(self.tabNote) == "string" and self.tabNote ~= "" then
 		tail = tail .. "  |cff888888·  " .. self.tabNote .. "|r"
 	end
-	self.win.title:SetText(self.titleText .. string.format("  |cff%02x%02x%02x%s|r", r * 255, g * 255, bl * 255, free) .. tail)
+	self.win.title:SetText(self.titleText .. count .. tail)
 end
 
 function View:ContentTop()
@@ -3151,7 +3161,11 @@ local function buildBags()
 	win.bagRow:SetPoint("TOPLEFT", PAD, -32)
 	win.bagRow:SetSize(INNER_W, S)
 	win.bagSlots = {}
-	for bag = 1, LAST_BAG do win.bagSlots[#win.bagSlots + 1] = bagSlot(v, bag, (bag - 1) * (S + GAP)) end
+	for bag = 1, LAST_BAG do
+		local button = bagSlot(v, bag, (bag - 1) * (S + GAP))
+		win.bagSlots[bag] = button
+		ns.AttachBagWarnings(button, bag)
+	end
 	-- The reagent bag, a little apart from the others.
 	if HAS_REAGENT then win.bagSlots[#win.bagSlots + 1] = bagSlot(v, REAGENT_BAG, LAST_BAG * (S + GAP) + 10) end
 	local toggle = CreateFrame("Button", nil, win)
@@ -3173,8 +3187,9 @@ local function buildBags()
 		GameTooltip:Show()
 	end)
 	toggle:SetScript("OnLeave", function() GameTooltip:Hide() end)
-	-- Room for the key button, so the title stops before it.
-	win.title:SetWidth(INNER_W - 140 - 6 - 24 - 40 - 26)
+	-- Allow the usage, free count and reagent space to fit before the keys button.
+	win.search:SetWidth(105)
+	win.title:SetWidth(INNER_W - 105 - 6 - 24 - 40 - 26)
 	local keysBtn = CreateFrame("Button", nil, win)
 	keysBtn:SetSize(22, 22)
 	keysBtn:SetPoint("RIGHT", toggle, "LEFT", -2, 0)
@@ -4836,6 +4851,10 @@ end)
 
 if ns.OnFeatureChanged then
 	ns.OnFeatureChanged(function(key)
+		if key == "bagWarnings" or key == "gear" then
+			ns.BagWindowRepaint()
+			return
+		end
 		if key ~= "bagOrder" then return end
 		for _, v in ipairs({ bagsView, bankView }) do
 			if v then
