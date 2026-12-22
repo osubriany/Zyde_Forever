@@ -199,8 +199,8 @@ local FEATURES = {
 	{ key = "ammo", class = "HUNTER", short = "count, refill, warning", label = "Hunter ammo", desc = "Arrows or bullets left and how long they last (in the XP readout), a warning when you leave town low, and a Fill quiver button at ammo vendors (hunters)" },
 	{ key = "autoTrack", class = "HUNTER", short = "tracking picks itself", label = "Auto tracking", desc = "Turns on the tracking for the kind of enemy most around you (Beasts, Humanoids, Undead, Demons, Elementals, Giants, Dragonkin), counting your target and quest mobs most. Switches out of combat only, at most every 10 seconds, and only when a new kind clearly leads. Leaves it alone for 2 minutes after you pick a tracking yourself, and while Find Herbs, Find Minerals or Find Treasure is on. /zyde trackdebug shows what it sees (hunters)" },
 	{ key = "petCare", class = "HUNTER", short = "feed, call, Growl", label = "Hunter pet care", desc = "Keys to feed your pet the right food and to call or revive it, with reminders when it's hungry or missing, and a Growl autocast reminder: off in a group, on when solo. Starting Feed Pet (ring, bar or key) opens a picker at your mouse with every food your pet eats, best first, and how much each helps: click one to feed it (hunters)" },
-	{ key = "soulShards", class = "WARLOCK", short = "count, town warning", label = "Soul shards", desc = "How many Soul Shards you carry (in the XP readout, with your Healthstone and Soulstone in its tooltip), and a warning when you leave town with fewer than 3. /zyde shardwarn changes the number (warlocks)" },
-	{ key = "demonCare", class = "WARLOCK", short = "summon, stone, Torment", label = "Warlock demon care", desc = "Two keys (Options > Keybindings > Zyde Forever). Summon demon: the demon you summoned last, or your Imp with no shard for it; in a fight it uses Fel Domination first if you know it. Healthstone: uses the best one you carry, or makes one when you have none. Also a Torment autocast reminder: off in a group, on when solo (warlocks)" },
+	{ key = "soulShards", class = "WARLOCK", short = "count, town warning", label = "Soul shards", desc = "Show your Soul Shard count in the XP readout. Hover over it for Healthstone and Soulstone details. Set the warning below or use /zyde shardwarn." },
+	{ key = "demonCare", class = "WARLOCK", short = "summon, stone, Torment", label = "Demon care", desc = "Two keys (Options > Keybindings > Zyde Forever). Summon demon: the demon you summoned last, or your Imp with no shard for it; in a fight it uses Fel Domination first if you know it. Healthstone: uses the best one you carry, or makes one when you have none. Also a Torment autocast reminder: off in a group, on when solo (warlocks)" },
 	{ key = "markerWheel", short = "marks on the target", label = "Target markers", desc = "Hold the marker key and two rows of four icons show just under your cursor. Top: skull, X, square, moon. Bottom: triangle, diamond, circle, star. The red button removes the mark on your target. The gold ALL button removes every mark. Clicking the icon already on your target removes that mark too. Click a different icon to change it. Letting go hides the icons. World markers stay a separate key: press it to show or hide the squares, drag the title to move them, click a square, then the ground. The last square clears those." },
 	{ key = "radial", short = "your spells in a ring", label = "Radial ring", desc = "A ring of your own spells, macros and items. Hold: hold the Radial ring key (Keybindings > Zyde Forever), move toward a slot, and let go to use it. Click: hold the key to show the ring, click a slot to use it, and let go of the key to close it. Pick which with Use. Let go in the middle to cancel, in Hold. Works in combat. Set up puts things on it (or /zyde ring)" },
 	{ key = "hideBars", short = "cleaner action bars", label = "Hide Blizzard bar art", desc = "Hides the action bar art and the bag bar", reload = true },
@@ -2008,7 +2008,13 @@ local CATEGORIES = {
 			{ "radial", children = {}, choosers = { "radialUse" }, button = { label = "Set up", click = function() if ns.Radial then ns.Radial.ToggleEditor() end end } },
 		} },
 		{ "Hunter", { "ammo", "petCare", "autoTrack" } },
-		{ "Warlock", { "soulShards", "demonCare" } },
+		-- Only entries for the current class survive the normal feature filter.
+		{ "My Class", {
+			{ "soulShards", section = "Resources", children = { "shardWarn" },
+				hint = "Warn when leaving a town or inn. Set to 0 to turn off the warning and keep the count." },
+			{ "demonCare", section = "Demon & Healthstone", children = {},
+				hint = "Summon your last demon, use or create a Healthstone, and get Torment reminders.\n\nSet keys in Options > Keybindings > Zyde Forever." },
+		}, classPage = true },
 		{ "Groups", { { "threatBox", children = { "looseMobs" } },
 			{ "bossAlerts", children = {}, button = { label = "Browse", click = function() if ns.BossAlerts then ns.BossAlerts.Toggle() end end } }, "lfg", "guildRoster", "markerWheel", "pullLight", "rollMove" } },
 	},
@@ -2053,6 +2059,12 @@ end
 local function buildOptions()
 	-- Sliders that sit in the lists like an option (by key in CATEGORIES).
 	local SLIDERS = {
+		shardWarn = {
+			label = "Warn below", min = 0, max = 20, parent = "soulShards",
+			desc = "Warn when you leave town with fewer than this many Soul Shards. The default is 3.",
+			get = function() return ns.Warlock.GetWarn() end,
+			set = function(v) ns.Warlock.SetWarn(v, true) end,
+		},
 		questFont = {
 			label = "Text size", min = 10, max = 20, parent = "questTracker",
 			desc = "How big the quest tracker's text is (13 is the normal size). The tracker grows with it.",
@@ -2239,16 +2251,35 @@ local function buildOptions()
 	local host = o
 	local span = COL_W
 
-	local function heading(x, y, text)
-		local h = o:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+	local function classSection(x, y, text)
+		local h = host:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 		h:SetPoint("TOPLEFT", x + 4, y - 8)
 		h:SetText(text)
-		h:SetTextColor(0.69, 0.35, 1)
-		local line = o:CreateTexture(nil, "ARTWORK")
-		line:SetColorTexture(0.69, 0.35, 1, 0.35)
+		h:SetTextColor(1, 0.82, 0.2)
+		local line = host:CreateTexture(nil, "ARTWORK")
+		line:SetColorTexture(1, 0.82, 0.2, 0.25)
 		line:SetHeight(1)
 		line:SetPoint("TOPLEFT", h, "BOTTOMLEFT", 0, -3)
 		line:SetWidth(COL_W - 24)
+	end
+
+	local function classHeader()
+		local name, token = UnitClass("player")
+		local color = RAID_CLASS_COLORS and RAID_CLASS_COLORS[token]
+		local coords = CLASS_ICON_TCOORDS and CLASS_ICON_TCOORDS[token]
+		local label = host:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+		label:SetText(name)
+		if color then label:SetTextColor(color.r, color.g, color.b) end
+		if coords then
+			local icon = host:CreateTexture(nil, "ARTWORK")
+			icon:SetSize(28, 28)
+			icon:SetPoint("TOPLEFT", 4, -4)
+			icon:SetTexture("Interface\\GLUES\\CHARACTERCREATE\\UI-CHARACTERCREATE-CLASSES")
+			icon:SetTexCoord(coords[1], coords[2], coords[3], coords[4])
+			label:SetPoint("LEFT", icon, "RIGHT", 9, 0)
+		else
+			label:SetPoint("TOPLEFT", 4, -8)
+		end
 	end
 
 	local function tooltip(owner, feat)
@@ -2457,7 +2488,7 @@ local function buildOptions()
 					entries[#entries + 1] = e
 				end
 			end
-			if #entries > 0 then cats[#cats + 1] = { name = cat[1], entries = entries } end
+			if #entries > 0 then cats[#cats + 1] = { name = cat[1], entries = entries, classPage = cat.classPage } end
 		end
 	end
 
@@ -2490,10 +2521,19 @@ local function buildOptions()
 	for _, cat in ipairs(cats) do
 		local page = CreateFrame("Frame", nil, o)
 		page:SetPoint("TOPLEFT", 12, -76)
-		page:SetWidth(span)
+		page:SetWidth(cat.classPage and 2 * COL_W or span)
 		host = page
 		local x, y = 0, 0
-		for _, e in ipairs(cat.entries) do
+		local bottom, rowTop = 0, -40
+		if cat.classPage then classHeader() end
+		for i, e in ipairs(cat.entries) do
+			if cat.classPage then
+				-- Lay out visible sections in pairs, starting below the class icon.
+				if i > 1 and i % 2 == 1 then rowTop = bottom - 16 end
+				x = ((i - 1) % 2) * COL_W
+				classSection(x, rowTop, e.section)
+				y = rowTop - HEAD
+			end
 			if type(e) == "string" then
 				if SLIDERS[e] then sliderRow(SLIDERS[e], x, y) else checkbox(FEATURE_BY_KEY[e], x, y) end
 				y = y - ROW
@@ -2525,8 +2565,18 @@ local function buildOptions()
 					end
 				end
 			end
+			if e.hint then
+				local hint = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+				hint:SetPoint("TOPLEFT", x + INDENT, y - 6)
+				hint:SetWidth(COL_W - INDENT - 24)
+				hint:SetJustifyH("LEFT")
+				hint:SetTextColor(0.75, 0.75, 0.75)
+				hint:SetText(e.hint)
+				y = y - 6 - hint:GetStringHeight()
+			end
+			bottom = math.min(bottom, y)
 		end
-		local h = -y + 8
+		local h = -bottom + 8
 		if h < 8 then h = 8 end
 		if h > maxH then maxH = h end
 		page:SetHeight(h)
@@ -2653,6 +2703,8 @@ local function buildOptions()
 		for _, s in ipairs(self.sliders) do
 			local v = s.def.get()
 			s.loading = true
+			-- The shard command also accepts values above the usual slider range.
+			if s.def == SLIDERS.shardWarn then s:SetMinMaxValues(0, math.max(s.def.max, v)) end
 			s:SetValue(v)
 			s.loading = false
 			s.last = v
@@ -2700,6 +2752,7 @@ local function buildOptions()
 	o:SetScript("OnShow", function(self) self:Refresh() end)
 	local openTab = 1
 	local want = ZydeForeverDB and ZydeForeverDB.optionsTab
+	if want == "Warlock" and playerClass == "WARLOCK" then want = "My Class" end
 	if type(want) == "string" then
 		for i, p in ipairs(pages) do
 			if p.name == want then openTab = i end
@@ -3079,7 +3132,9 @@ SlashCmdList.ZYDEFOREVER = function(msg)
 	elseif msg == "ammovendor" and ns.Ammo then
 		ns.Ammo.WaypointToVendor()
 	elseif msg:match("^shardwarn") then
-		if ns.Warlock then ns.Warlock.SetWarn(tonumber(msg:match("^shardwarn%s+(%d+)")))
+		if ns.Warlock then
+			ns.Warlock.SetWarn(tonumber(msg:match("^shardwarn%s+(%d+)")))
+			if options and options:IsShown() then options:Refresh() end
 		else print("|cff66ccffZyde_Forever|r: the shard warning is for warlocks") end
 	elseif msg:match("^ammowarn") and ns.Ammo then
 		ns.Ammo.SetWarn(tonumber(msg:match("^ammowarn%s+(%d+)")))

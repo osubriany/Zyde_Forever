@@ -81,7 +81,8 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
   - A Growl autocast reminder: off in a group, on when solo.
 
 ### Warlock
-- **Soul shards**: your count in the XP readout, and a warning when you leave town low.
+Open `/zyde` and choose **My Class** to configure your Warlock.
+- **Soul shards** shows your count in the XP readout. **Warn below** defaults to 3 shards when leaving town or an inn. Set it to 0 to keep the count without the warning.
 - **Demon care**:
   - A key to summon your last demon (or your Imp with no shard), with Fel Domination first in a fight.
   - A key to use your best Healthstone, or make one.

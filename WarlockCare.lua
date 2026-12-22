@@ -120,11 +120,13 @@ local function readoutSoon()
 	end)
 end
 
+function W.GetWarn() return db().shardWarn or WARN_DEFAULT end
+
 local wasResting, lastWarn = nil, -math.huge
 local function warnIfLow()
 	if not shardsOn() or not usesShards() or GetTime() - lastWarn < 300 then return end
 	local n = W.Shards()
-	if n >= (db().shardWarn or WARN_DEFAULT) then return end
+	if n >= W.GetWarn() then return end
 	lastWarn = GetTime()
 	local msg = n == 0 and "Leaving town with no Soul Shards!"
 		or ("Leaving town with only %d Soul Shard%s"):format(n, n == 1 and "" or "s")
@@ -135,13 +137,14 @@ local function warnIfLow()
 	print(P .. msg)
 end
 
-function W.SetWarn(n)
+function W.SetWarn(n, quiet)
 	if not n then
 		print(P .. ("leaving-town shard warning below %d. Use /zyde shardwarn <number> to change it (0 turns it off)")
-			:format(db().shardWarn or WARN_DEFAULT))
+			:format(W.GetWarn()))
 		return
 	end
 	db().shardWarn = n
+	if quiet then return end
 	print(P .. (n > 0 and ("will warn when leaving town with fewer than %d Soul Shards"):format(n) or "leaving-town shard warning off"))
 end
 
