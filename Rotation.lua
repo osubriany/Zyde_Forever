@@ -45,7 +45,7 @@ local K = 200 -- gate bars are this many times wider than what they gate
 ---------------------------------------------------------------------------
 local CLASSES = {
 	WARLOCK = {
-		{ name = "Drain Soul", kind = "execute", threshold = 0.25, shardCap = 3 },
+		{ name = "Drain Soul", kind = "execute", threshold = 0.25, shardCap = true },
 		{ name = "Shadowburn", kind = "execute", threshold = 0.25 },
 		{ name = "Corruption", kind = "dot" },
 		{ name = "Bane of Agony", kind = "dot" }, -- (Curse of Agony's name on Forever)
@@ -727,7 +727,7 @@ local function choose(opts)
 		if entry and spell.kind ~= "seal" and spell.kind ~= "judgement" then
 			local f = factsOf(entry.id)
 			if spell.kind == "execute" then
-				if not (spell.shardCap and shards() >= spell.shardCap) then
+				if not (spell.shardCap and shards() >= (ns.Warlock and ns.Warlock.GetGoal() or 3)) then
 					local s = score(spell, entry, f, ctx, index)
 					if s then
 						if share then

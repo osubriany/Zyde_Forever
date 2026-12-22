@@ -2308,35 +2308,20 @@ if playerClass == "WARLOCK" then
 		return ns.Warlock and ns.Warlock.BagItem(word)
 	end
 
-	local stoneAt, stoneOn = -10, false -- (looking over a whole raid's buffs: every 2 seconds is plenty)
-	local function soulstoneOut()
-		if GetTime() - stoneAt < 2 then return stoneOn end
-		stoneAt, stoneOn = GetTime(), false
-		if not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName) then return false end
-		local units = { "player" }
-		local raid = IsInRaid and IsInRaid()
-		for i = 1, raid and 40 or 4 do units[#units + 1] = (raid and "raid" or "party") .. i end
-		for _, unit in ipairs(units) do
-			if plain(UnitExists(unit)) and safe(C_UnitAuras.GetAuraDataBySpellName, unit, "Soulstone Resurrection", "HELPFUL") ~= nil then
-				stoneOn = true
-				break
-			end
-		end
-		return stoneOn
-	end
 	ns.AddReminder("lockSoulstone", "ZydeForeverLockSoulstone", "Interface\\Icons\\Spell_Shadow_SoulGem", function(preview)
 		if preview then return true, "Soulstone" end
 		if not on() or not quietTime() or plain(IsResting()) or not IsInGroup() or not knownRank(CREATE_SS) then return false end
 		local id = carried("soulstone")
 		if not id and items(SOUL_SHARD) < 1 then return false end
-		if soulstoneOut() then return false end
+		local who, _, pick = ns.Warlock.SoulstoneStatus()
+		if who then return false end
 		if not id then return true, "Make a Soulstone" end
 		local f = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
 		local start, duration
 		if f then start, duration = safe(f, id) end
 		start, duration = plain(start), plain(duration)
 		if start and duration and duration > GCD and start + duration > GetTime() then return false end
-		return true, "Use your Soulstone"
+		return true, ns.F("stoneGuide") and pick and ("Soulstone: " .. pick) or "Use your Soulstone"
 	end)
 
 	-- (a stone you just used counts even if the game doesn't list it as a weapon buff)

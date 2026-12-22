@@ -1,6 +1,6 @@
 -- Zyde_Forever: warlock care, the warlock's side of hunter ammo and pet care.
 --   Soul shards (option soulShards)
---     * How many you carry, as an extra line in the XP readout (yellow under 3, red at 0).
+--     * How many you carry, as an extra line in the XP readout (yellow below warning, red at 0).
 --     * A warning when you leave a town or inn low on them.
 --   Demon care (option demonCare)
 --     * "Summon demon" key: the demon you summoned last (else the best you know), or your
@@ -95,18 +95,78 @@ function W.Line()
 	if not shardsOn() or not usesShards() then return nil end
 	local n = W.Shards()
 	local r, g, b = 0.78, 0.6, 1
-	if n == 0 then r, g, b = 1, 0.25, 0.2 elseif n < 3 then r, g, b = 1, 0.82, 0 end
+	if n == 0 then r, g, b = 1, 0.25, 0.2 elseif n < W.GetWarn() then r, g, b = 1, 0.82, 0 end
 	return "Shards " .. n, r, g, b
+end
+
+-- Share the group check between the reminder and the XP tooltip.
+local checked, recipient, expires, suggestion = -10
+local rezClasses = { PRIEST = true, PALADIN = true, SHAMAN = true }
+function W.SoulstoneStatus()
+	local now = GetTime()
+	if now - checked < 2 then return recipient, expires, suggestion end
+	checked, recipient, expires, suggestion = now, nil, nil, nil
+	local raid = IsInRaid and IsInRaid()
+	local best = 0
+	for i = raid and 1 or 0, raid and 40 or 4 do
+		local unit = i == 0 and "player" or (raid and "raid" or "party") .. i
+		if plain(UnitExists(unit)) then
+			local name = plain(safe(UnitName, unit))
+			local aura = plain(safe(C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName, unit, "Soulstone Resurrection", "HELPFUL"))
+			if aura then
+				recipient, expires, suggestion = name or "Group member", plain(aura.expirationTime), nil
+				break
+			end
+			if name and ns.F("stoneGuide") and plain(safe(UnitIsConnected, unit))
+				and plain(safe(UnitIsDeadOrGhost, unit)) == false then
+				local _, class = safe(UnitClass, unit)
+				if rezClasses[plain(class)] then
+					local score = plain(safe(UnitGroupRolesAssigned, unit)) == "HEALER" and 2 or 1
+					if score > best then best, suggestion = score, name end
+				end
+			end
+		end
+	end
+	return recipient, expires, suggestion
+end
+
+function W.GetGoal() return db().shardGoal or 3 end
+function W.SetGoal(n)
+	db().shardGoal = n
+	if ns.UpdateXP then ns.UpdateXP() end
 end
 
 function W.Tooltip(tt)
 	tt:AddLine("Soul Shards", 0.78, 0.6, 1)
 	tt:AddDoubleLine("In your bags", W.Shards(), 1, 1, 1, 1, 1, 1)
+	local family = plain(safe((C_Item and C_Item.GetItemFamily) or GetItemFamily, SOUL_SHARD))
+	if family and family ~= 0 and C_Container then
+		local free, capacity = 0, 0
+		for bag = 1, NUM_BAG_SLOTS or 4 do
+			local open, kind = safe(C_Container.GetContainerNumFreeSlots, bag)
+			if plain(kind) == family and plain(open) then
+				free = free + open
+				capacity = capacity + (plain(safe(C_Container.GetContainerNumSlots, bag)) or 0)
+			end
+		end
+		if capacity > 0 then tt:AddDoubleLine("Soul bag slots", ("%d/%d used"):format(capacity - free, capacity)) end
+	end
+	local extra = W.Shards() - W.GetGoal()
+	tt:AddDoubleLine("Shard goal", W.GetGoal() .. (extra > 0 and (" (%d extra)"):format(extra) or ""))
 	local function row(label, has)
 		tt:AddDoubleLine(label, has and "yes" or "none", 1, 1, 1, has and 0.4 or 1, has and 1 or 0.4, 0.4)
 	end
 	if ns.knownRank(CREATE_HEALTHSTONE) then row("Healthstone", healthstone()) end
-	if W.knowsSoulstone and W.knowsSoulstone() then row("Soulstone", bagItem("soulstone")) end
+	if W.knowsSoulstone and W.knowsSoulstone() then
+		row("Soulstone", bagItem("soulstone"))
+		if ns.F("stoneGuide") and IsInGroup() then
+			local who, expiry, pick = W.SoulstoneStatus()
+			if who then
+				local left = expiry and expiry - GetTime()
+				tt:AddDoubleLine("Soulstone on", who .. (left and left > 0 and (" (%dm)"):format(math.ceil(left / 60)) or ""))
+			elseif pick then tt:AddDoubleLine("Suggested target", pick) end
+		end
+	end
 	tt:AddLine("Kill a mob with Drain Soul on it for a shard. Mobs that give no XP give none.", 0.6, 0.6, 0.6, true)
 end
 
@@ -144,6 +204,7 @@ function W.SetWarn(n, quiet)
 		return
 	end
 	db().shardWarn = n
+	readoutSoon()
 	if quiet then return end
 	print(P .. (n > 0 and ("will warn when leaving town with fewer than %d Soul Shards"):format(n) or "leaving-town shard warning off"))
 end
@@ -248,6 +309,141 @@ ns.AddReminder("lockTorment", "ZydeForeverLockTorment", ns.spellTexture(TORMENT,
 	end)
 
 ---------------------------------------------------------------------------
+-- Demon training
+---------------------------------------------------------------------------
+-- A demon's spellbook is only available while it's summoned. Remember the
+-- highest observed rank per character. Never infer a rank from a missing book.
+local schools = {
+	Imp = { "Firebolt", "Blood Pact", "Fire Shield", "Phase Shift" },
+	Voidwalker = { "Torment", "Sacrifice", "Consume Shadows", "Suffering" },
+	Succubus = { "Lash of Pain", "Soothing Kiss", "Seduction", "Lesser Invisibility" },
+	Felhunter = { "Devour Magic", "Tainted Blood", "Spell Lock", "Paranoia" },
+}
+local familyFor = {}
+for family, names in pairs(schools) do
+	for _, name in ipairs(names) do familyFor[name] = family end
+end
+
+local function scanDemon()
+	if not ns.F("grimoires") or not demonOut() then return end
+	local family = plain(safe(UnitCreatureFamily, "pet"))
+	if not schools[family] then return end
+	local api = C_SpellBook
+	local bank = Enum and Enum.SpellBookSpellBank and Enum.SpellBookSpellBank.Pet
+	local modern = bank and api and api.HasPetSpells and api.GetSpellBookItemName
+	local count = plain(safe(modern and api.HasPetSpells or HasPetSpells))
+	if type(count) ~= "number" or count < 1 then return end
+	local ranks, matched = {}, false
+	for i = 1, count do
+		local name, sub = safe(modern or GetSpellBookItemName, i, modern and bank or (BOOKTYPE_PET or "pet"))
+		name, sub = plain(name), plain(sub)
+		if not name or name == "" then return end -- incomplete spellbook
+		if familyFor[name] == family then
+			matched = true
+			if modern and (not sub or sub == "") then
+				local info = plain(safe(api.GetSpellBookItemInfo, i, bank))
+				if info then sub = plain(safe(C_Spell and C_Spell.GetSpellSubtext, info.spellID)) end
+			end
+			local rank = tonumber(type(sub) == "string" and sub:match("Rank%s+(%d+)") or "")
+			ranks[name] = math.max(ranks[name] or 0, rank or 0)
+		end
+	end
+	if not matched then return end
+	local d, key = db(), me()
+	d.demonRanks = d.demonRanks or {}
+	d.demonRanks[key] = d.demonRanks[key] or {}
+	local known = d.demonRanks[key][family] or {}
+	for name, rank in pairs(ranks) do known[name] = math.max(known[name] or 0, rank) end
+	d.demonRanks[key][family] = known
+end
+
+local function grimoireStatus(title, id)
+	local spell = title and title:match("^Grimoire of (.+)")
+	if not spell then return end
+	local name, rank = spell:match("^(.-) %(Rank (%d+)%)$")
+	local family = familyFor[name or spell]
+	if not family then return end
+	local books = db().demonRanks
+	local character = books and books[me()]
+	local known = character and character[family]
+	local learned = known and known[name or spell]
+	if learned and (not rank or rank == "1" or learned >= tonumber(rank)) then
+		return "|cffbbbbbbKnown|r", family .. " already knows this ability or a higher rank."
+	end
+	if id and itemCount(id) > 0 then return "|cff66ccffBag|r", "Already in your bags for your " .. family .. "." end
+	if not known then return "|cffffcc33?|r", "Summon your " .. family .. " to check this book." end
+	if learned == 0 then return "|cffffcc33?|r", family .. " knows this ability, but the rank is unavailable." end
+	return "|cff66ff88New|r", family .. " has not learned this rank. Check the level requirement."
+end
+
+-- Merchant buttons are reused for every page and for buyback.
+local badges = {}
+local function updateBooks(buyback)
+	local show = not buyback and MerchantFrame and MerchantFrame:IsShown() and MerchantFrame.selectedTab ~= 2 and ns.F("grimoires")
+	if not show and not next(badges) then return end
+	local perPage = MERCHANT_ITEMS_PER_PAGE or 10
+	local count = show and GetMerchantNumItems() or 0
+	for i = 1, perPage do
+		local button = _G["MerchantItem" .. i .. "ItemButton"]
+		local badge = badges[i]
+		if badge then badge:Hide() badge.note = nil end
+		if show and button then
+			local index = ((MerchantFrame.page or 1) - 1) * perPage + i
+			local link = index <= count and plain(safe(GetMerchantItemLink, index))
+			local title = link and link:match("%[(.-)%]")
+			local label, note = grimoireStatus(title, link and tonumber(link:match("item:(%d+)")))
+			if label then
+				if not badge then
+					badge = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+					badge:SetPoint("BOTTOM", button, "BOTTOM", 0, 2)
+					badges[i] = badge
+					button:HookScript("OnEnter", function(self)
+						if badge.note and GameTooltip:IsOwned(self) then
+							GameTooltip:AddLine(badge.note, 1, 0.82, 0, true)
+							GameTooltip:Show()
+						end
+					end)
+				end
+				badge.note = note
+				badge:SetText(label)
+				badge:Show()
+			end
+		end
+	end
+end
+
+local hooked, pendingBooks
+local function bookEvent(_, event)
+	if not ns.F("grimoires") then
+		if not event then updateBooks() end
+		return
+	end
+	if (event == "MERCHANT_SHOW" or not event) and not hooked and MerchantFrame_UpdateMerchantInfo then
+		hooksecurefunc("MerchantFrame_UpdateMerchantInfo", function() updateBooks() end)
+		if MerchantFrame_UpdateBuybackInfo then hooksecurefunc("MerchantFrame_UpdateBuybackInfo", function() updateBooks(true) end) end
+		hooked = true
+	end
+	if event == "MERCHANT_UPDATE" or event == "BAG_UPDATE_DELAYED" then
+		if MerchantFrame and MerchantFrame:IsShown() then updateBooks() end
+		return
+	end
+	if pendingBooks then return end
+	pendingBooks = true
+	C_Timer.After(0.25, function()
+		pendingBooks = false
+		scanDemon()
+		updateBooks()
+	end)
+end
+local trainer = CreateFrame("Frame")
+for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED", "PET_SPELLS_CHANGED", "MERCHANT_SHOW", "MERCHANT_UPDATE", "BAG_UPDATE_DELAYED" }) do
+	pcall(trainer.RegisterEvent, trainer, event)
+end
+trainer:RegisterUnitEvent("UNIT_PET", "player")
+trainer:SetScript("OnEvent", bookEvent)
+ns.OnFeatureChanged(function(key) if key == "grimoires" then bookEvent() end end)
+
+---------------------------------------------------------------------------
 -- Events
 ---------------------------------------------------------------------------
 local queued = false
@@ -290,5 +486,6 @@ ev:SetScript("OnEvent", function(_, event, _, _, spellID)
 end)
 
 ns.OnFeatureChanged(function(key)
+	if key == "stoneGuide" then checked = -10 end
 	if key == "soulShards" or key == "demonCare" then refreshSoon() end
 end)
