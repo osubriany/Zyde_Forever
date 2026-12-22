@@ -107,6 +107,7 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
 - **Questie drop chances** (Questie): the drop % and your odds of getting the item on your next kill, under Questie's nameplate icon.
 
 ### Bags & vendors
+- **Recent** shows your loot from the last five minutes above General, newest first. Looting more of an item brings its stacks back to the front. Upgrades, Perma and Keys keep their places. The section clears on reload and stays out of the bank and Bag order view.
 - **Scrap list**: when your bags are full, the three cheapest items to throw away. Right-click one to keep it.
 - **Vendor / auction advice** (AHledger): "Vendor it", "Auction it" or "Keep" in item tooltips, at merchants and at the auction house. Hold Shift for the details. At the auction house its "Post on the AH" list takes the spot of AHledger's posting panel, which stays hidden while it's up.
 

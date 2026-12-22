@@ -190,9 +190,10 @@ end
 -- Which section and group an item goes in.
 ---------------------------------------------------------------------------
 -- Upgrades comes first: gear that beats what you wear (the green arrow).
-local SECTIONS = { "Upgrades", "General", "Gear", "Consumables", "Profession" }
+local SECTIONS = { "Upgrades", "Recent", "General", "Gear", "Consumables", "Profession" }
 local ORDER = {
 	Upgrades = { "Weapons", "Armor" },
+	Recent = { "Recent" },
 	General = { "Perma", "Quest", "Junk", "Keys", "Other" },
 	Gear = { "Weapons", "Armor", "Bags", "Ammo" },
 	Consumables = { "Food & drink", "Potions", "Bandages", "Scrolls", "Other" },
@@ -674,6 +675,9 @@ local function firstEmpty(bags, ordinaryOnly)
 	return pick
 end
 
+-- Track item types so a combined stack stays together when more drops.
+local recentUntil = {}
+
 -- Every filled slot of these bags, sorted into section -> group -> list.
 -- Also returns the free slots in ordinary bags, special-bag free counts, and
 -- one real empty slot when any shown bag still has room.
@@ -685,6 +689,7 @@ local function gather(bags, which)
 		table.insert(out[sec][group], entry)
 	end
 	local tally = {}
+	local now = which == "bags" and not bagOrderOn() and GetTime()
 	for _, bag in ipairs(bags) do
 		for slot = 1, numSlots(bag) do
 			local info = C_Container.GetContainerItemInfo(bag, slot)
@@ -696,6 +701,11 @@ local function gather(bags, which)
 				if sec == "Gear" and (group == "Weapons" or group == "Armor") then
 					local c = scan(bag, slot, info)
 					if c.upgrade ~= nil and not c.red then sec = "Upgrades" end
+				end
+				-- Keep upgrades first, pinned items in place and the key toggle intact.
+				local expiry = now and recentUntil[info.itemID]
+				if expiry and expiry > now and sec ~= "Upgrades" and group ~= "Perma" and group ~= "Keys" then
+					sec, group = "Recent", "Recent"
 				end
 				add(sec, group, { bag = bag, slot = slot, info = info, name = nameOf(info) })
 				-- (for Restack's count, in the same pass)
@@ -732,10 +742,14 @@ local function gather(bags, which)
 		end
 	end
 	-- Same items next to each other, best quality first.
-	for _, groups in pairs(out) do
+	for section, groups in pairs(out) do
 		for g, list in pairs(groups) do
 			if g ~= "Empty" then
 				table.sort(list, function(a, b)
+					if section == "Recent" then
+						local ta, tb = recentUntil[a.info.itemID], recentUntil[b.info.itemID]
+						if ta ~= tb then return ta > tb end
+					end
 					local qa, qb = a.info.quality or 0, b.info.quality or 0
 					if qa ~= qb then return qa > qb end
 					if a.name ~= b.name then return a.name < b.name end
@@ -2138,13 +2152,16 @@ function View:Layout()
 						y = y + rowH + 6
 						rowH = 0
 					end
-					labelUsed = labelUsed + 1
-					local l = self:Label(labelUsed)
-					l:ClearAllPoints()
-					l:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
-					l:SetWidth(math.max(w, S))
-					l:SetText(g)
-					l:Show()
+					local labelH = sec == "Recent" and 0 or LABEL_H
+					if labelH > 0 then
+						labelUsed = labelUsed + 1
+						local l = self:Label(labelUsed)
+						l:ClearAllPoints()
+						l:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
+						l:SetWidth(math.max(w, S))
+						l:SetText(g)
+						l:Show()
+					end
 					for i, e in ipairs(list) do
 						used = used + 1
 						local b = self:Button(used)
@@ -2161,12 +2178,12 @@ function View:Layout()
 						b.realSlot = false
 						local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
 						b:ClearAllPoints()
-						b:SetPoint("TOPLEFT", content, "TOPLEFT", x + col * (S + GAP), -(y + LABEL_H + row * (S + GAP)))
+						b:SetPoint("TOPLEFT", content, "TOPLEFT", x + col * (S + GAP), -(y + labelH + row * (S + GAP)))
 						b:Show()
 						self:Paint(b)
 					end
 					local rows = math.ceil(#list / cols)
-					rowH = math.max(rowH, LABEL_H + rows * (S + GAP) - GAP)
+					rowH = math.max(rowH, labelH + rows * (S + GAP) - GAP)
 					x = x + w + GROUP_GAP
 				end
 				y = y + rowH + 10
@@ -3008,6 +3025,37 @@ end
 -- Your bags
 ---------------------------------------------------------------------------
 local bagsView, bankView
+
+-- One timer for the next expiry, even during a burst of loot. Changed()
+-- coalesces layout work and defers protected button moves during combat.
+do
+	local lifetime, scheduled = 5 * 60, false
+	local function expire()
+		local now, nextExpiry = GetTime(), nil
+		for id, expiry in pairs(recentUntil) do
+			if expiry <= now then
+				recentUntil[id] = nil
+			elseif not nextExpiry or expiry < nextExpiry then
+				nextExpiry = expiry
+			end
+		end
+		scheduled = nextExpiry ~= nil
+		if nextExpiry then C_Timer.After(nextExpiry - now, expire) end
+		if bagsView and not bagOrderOn() then bagsView:Changed() end
+	end
+
+	function ns.RecentLoot(link)
+		if not bagsView or not on() or bagOrderOn() then return end
+		local id = tonumber(link:match("|Hitem:(%d+)"))
+		if not id then return end
+		recentUntil[id] = GetTime() + lifetime
+		if not scheduled then
+			scheduled = true
+			C_Timer.After(lifetime, expire)
+		end
+		bagsView:Changed()
+	end
+end
 local paintBankButton
 
 local function bagRowShown() return db().bagSlotsShown and true or false end
