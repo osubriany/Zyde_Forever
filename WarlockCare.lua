@@ -392,9 +392,20 @@ local function scanDemon()
 	refreshChecklist()
 end
 
-local function grimoireStatus(title, id)
-	local spell = title and title:match("^Grimoire of (.+)")
-	if not spell then return end
+-- A higher book in the bags covers lower ranks even before the demon learns it.
+local function carriedRanks()
+	local ranks = {}
+	for _, info in ipairs(ns.Bags.items()) do
+		local link = plain(info.hyperlink)
+		if type(link) == "string" then
+			local name, rank = link:match("%[Grimoire of (.-) %(Rank (%d+)%)%]")
+			if name then ranks[name] = math.max(ranks[name] or 0, tonumber(rank)) end
+		end
+	end
+	return ranks
+end
+
+local function grimoireStatus(spell, id, carried)
 	local name, rank = spell:match("^(.-) %(Rank (%d+)%)$")
 	local family = familyFor[name or spell]
 	if not family then return end
@@ -405,6 +416,9 @@ local function grimoireStatus(title, id)
 		return "|cffbbbbbbKnown|r", family .. " already knows this ability or a higher rank."
 	end
 	if id and itemCount(id) > 0 then return "|cff66ccffBag|r", "Already in your bags for your " .. family .. "." end
+	if rank and carried[name] and carried[name] > tonumber(rank) then
+		return "|cffbbbbbbSkip|r", ("You already carry %s (Rank %d)."):format(name, carried[name])
+	end
 	if not known then return "|cffffcc33?|r", "Summon your " .. family .. " to check this book." end
 	if learned == 0 then return "|cffffcc33?|r", family .. " knows this ability, but the rank is unavailable." end
 	return "|cff66ff88New|r", family .. " has not learned this rank. Check the level requirement."
@@ -417,6 +431,7 @@ local function updateBooks(buyback)
 	if not show and not next(badges) then return end
 	local perPage = MERCHANT_ITEMS_PER_PAGE or 10
 	local count = show and GetMerchantNumItems() or 0
+	local carried
 	for i = 1, perPage do
 		local button = _G["MerchantItem" .. i .. "ItemButton"]
 		local badge = badges[i]
@@ -425,7 +440,12 @@ local function updateBooks(buyback)
 			local index = ((MerchantFrame.page or 1) - 1) * perPage + i
 			local link = index <= count and plain(safe(GetMerchantItemLink, index))
 			local title = link and link:match("%[(.-)%]")
-			local label, note = grimoireStatus(title, link and tonumber(link:match("item:(%d+)")))
+			local spell = title and title:match("^Grimoire of (.+)")
+			local label, note
+			if spell then
+				carried = carried or carriedRanks()
+				label, note = grimoireStatus(spell, tonumber(link:match("item:(%d+)")), carried)
+			end
 			if label then
 				if not badge then
 					badge = button:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")

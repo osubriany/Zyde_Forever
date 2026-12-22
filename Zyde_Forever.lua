@@ -2017,7 +2017,7 @@ local CATEGORIES = {
 			{ "demonCare", section = "Demon & Healthstone", children = {},
 				hint = "Summon your last demon, use or create a Healthstone, and get Torment reminders.\n\nSet keys in Options > Keybindings > Zyde Forever." },
 			{ "grimoires", section = "Demon training", children = {},
-				hint = "Trainer labels: Known = learned, Bag = carried, New = unlearned. A ? means the demon or rank is unconfirmed." },
+				hint = "Trainer labels: Known = learned, Bag = carried, Skip = higher rank in bags, New = unlearned. A ? means the demon or rank is unconfirmed." },
 			{ "stoneGuide", section = "Group utility", children = {},
 				hint = "Prefer a healer who can resurrect the group. Follow raid assignments first." },
 		}, classPage = true },
