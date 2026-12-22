@@ -8,6 +8,12 @@
 	</Binding>
 	<Binding name="CLICK ZydeForeverCallPet:LeftButton" category="Zyde Forever">
 	</Binding>
+	<Binding name="CLICK ZydeForeverSummonDemon:LeftButton" category="Zyde Forever">
+		-- Warlocks: summons your last demon (WarlockCare.lua).
+	</Binding>
+	<Binding name="CLICK ZydeForeverHealthstone:LeftButton" category="Zyde Forever">
+		-- Warlocks: uses a Healthstone, or makes one.
+	</Binding>
 	<Binding name="CLICK ZydeForeverMarkerKey:LeftButton" category="Zyde Forever">
 	</Binding>
 	<Binding name="CLICK ZydeForeverWorldMarkerKey:LeftButton" category="Zyde Forever">

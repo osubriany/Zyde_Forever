@@ -32,6 +32,7 @@ LooseMobs.lua
 PullLight.lua
 PetCare.lua
 FeedPicker.lua
+WarlockCare.lua
 Reminders.lua
 Rotation.lua
 FlightTimesData.lua

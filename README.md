@@ -1,6 +1,6 @@
 # Zyde Forever
 
-A quality-of-life addon for **World of Warcraft: Forever**: the classic world on the modern game client (Interface 16001). It cleans up the interface, adds reminders for warriors and hunters, makes questing and gearing smoother, and includes **GearAdvisor**, a gear upgrade scorer for your class and spec, and the **Level planner**, which plans the fastest levelling route from your quests.
+A quality-of-life addon for **World of Warcraft: Forever**: the classic world on the modern game client (Interface 16001). It cleans up the interface, adds reminders for warriors, hunters and warlocks, makes questing and gearing smoother, and includes **GearAdvisor**, a gear upgrade scorer for your class and spec, and the **Level planner**, which plans the fastest levelling route from your quests.
 
 Every feature can be turned on or off on its own. Type `/zyde` in game to open the options window.
 
@@ -38,7 +38,7 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
   - Warriors: the bar turns orange below 20% health (Execute range).
   - With Questie: the quest icon, your count (3/8) and the drop chance sit together on the right.
   - Friendly and object nameplates keep the game's look. In dungeons and boss fights the game may hide some details (health, threat, debuff times).
-- **XP readout**: a small, draggable XP % in place of the XP bar, showing rested XP and time to level. Hunters also see their arrow or bullet count here.
+- **XP readout**: a small, draggable XP % in place of the XP bar, showing rested XP and time to level. Hunters also see their arrow or bullet count here, and warlocks their Soul Shards.
 - **Info bar**: three short lines you can drag (on by default). Collapsed it shows where you are, gold, bag space, and ammo (arrows, bullets, or throwing-weapon durability). **Max** opens a third line: steps walked (about 2 yards each), yards swum, yards ridden, and times you press jump. **Min** hides that line. The travel counts are kept for this character, including across a reload. Flight-path taxis are not counted as riding.
 - **Reminder icons**: icons to the right of your character. Shift-drag any icon to move the column.
   - **Warrior:** Battle Shout missing or running out, Overpower / Execute / Revenge / Victory Rush ready, Thunder Clap missing on your target, wrong stance, Sunder stacks while tanking, target **too far** for melee in a fight.
@@ -53,6 +53,10 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
     - Earth Shock ready while your target casts something you can interrupt
     - a totem out of range (you no longer have its buff)
     - no Ankh when you can Reincarnate
+  - **Warlock:**
+    - demon armor, demon or Healthstone missing, no Soul Shards, Life Tap between fights
+    - a Soulstone in a group, a Firestone or Spellstone on your weapon
+    - target **too far**, Nightfall and Decimation ready, Spell Lock to interrupt, Health Funnel needed
   - **Everyone:** Well-Rested running low, gear needing repair, low on food or water.
 - **Hide Blizzard bar art**: removes the action bar art and the bag bar.
 - **Hide micro menu**: removes the row of small game menu buttons (character, spellbook, talents, quest log, social, game menu). Their keybinds still work.
@@ -75,6 +79,13 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
   - Keys to feed your pet the right food from your bags, and to call or revive it.
   - Reminders when it's hungry or missing.
   - A Growl autocast reminder: off in a group, on when solo.
+
+### Warlock
+- **Soul shards**: your count in the XP readout, and a warning when you leave town low.
+- **Demon care**:
+  - A key to summon your last demon (or your Imp with no shard), with Fel Domination first in a fight.
+  - A key to use your best Healthstone, or make one.
+  - A Torment autocast reminder: off in a group, on when solo.
 
 ### Groups
 - **Group finder helper**: puts groups with room for your role first, with one-click whisper to the leader.
@@ -179,6 +190,7 @@ Troubleshooting:
 | Command | What it shows |
 |---|---|
 | `/zyde petdebug` | Your pet's mood, buffs and food, as the game reports them |
+| `/zyde shardwarn <number>` | Warlocks: warn when leaving town with fewer Soul Shards than this (default 3, 0 = off) |
 | `/zyde rangedebug` | Your target's range readings (hunters: Auto Shot, Wing Clip; warriors: Rend, Hamstring, Sunder; ~10 yd) |
 | `/zyde mapnotes` | How many map markers you have; `/zyde mapnotes clear` removes all markers from the map that is open |
 | `/zyde auradebug` | Your target's debuffs as the game reports them (name, spell ID, stacks) |

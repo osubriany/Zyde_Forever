@@ -48,12 +48,14 @@ local CLASSES = {
 		{ name = "Drain Soul", kind = "execute", threshold = 0.25, shardCap = 3 },
 		{ name = "Shadowburn", kind = "execute", threshold = 0.25 },
 		{ name = "Corruption", kind = "dot" },
+		{ name = "Bane of Agony", kind = "dot" }, -- (Curse of Agony's name on Forever)
 		{ name = "Curse of Agony", kind = "dot" },
 		{ name = "Immolate", kind = "dot" },
 		{ name = "Siphon Life", kind = "dot" },
 		{ name = "Conflagrate", kind = "direct", needUsable = true },
 		{ name = "Hellfire", kind = "direct", aoe = { 3, 10 } },
 		{ name = "Rain of Fire", kind = "direct", aoe = { 3, 10 } },
+		{ name = "Incinerate", kind = "filler" },
 		{ name = "Searing Pain", kind = "filler" },
 		{ name = "Shadow Bolt", kind = "filler" },
 		-- (your wand: only when saving mana - thrifty and dry - see score; Death Coil is a

@@ -158,9 +158,10 @@ local function updateXP()
 	if not F("xp") then xp:Hide() return end
 	local levelling, cur, max = xpShown()
 	if levelling == nil then return end -- hidden values: keep what's shown
-	-- Hunter ammo line (Ammo.lua), also shown at max level.
+	-- Hunter ammo line (Ammo.lua) or warlock shards (WarlockCare.lua), also shown at max level.
 	local ammoText, ar, ag, ab
 	if ns.Ammo then ammoText, ar, ag, ab = ns.Ammo.Line() end
+	if not ammoText and ns.Warlock then ammoText, ar, ag, ab = ns.Warlock.Line() end
 	if not levelling and not ammoText then xp:Hide() return end
 
 	local lines, width, below = 0, 0, nil
@@ -355,6 +356,10 @@ xp:SetScript("OnEnter", function(self)
 	if ns.Ammo and ns.Ammo.Line() then
 		if GameTooltip:NumLines() > 0 then GameTooltip:AddLine(" ") end
 		ns.Ammo.Tooltip(GameTooltip)
+	end
+	if ns.Warlock and ns.Warlock.Line() then
+		if GameTooltip:NumLines() > 0 then GameTooltip:AddLine(" ") end
+		ns.Warlock.Tooltip(GameTooltip)
 	end
 	GameTooltip:Show()
 end)

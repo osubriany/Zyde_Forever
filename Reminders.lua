@@ -12,6 +12,9 @@
 --   Shaman:  weapon imbue missing or running out, Lightning Shield missing or
 --            on its last charge, Earth Shock to interrupt a cast, a totem out
 --            of range (its buff gone), no Ankh for Reincarnation.
+--   Warlock: demon armor, demon, shards, Healthstone, Life Tap, Soulstone and weapon
+--            stone out of combat; too far to cast, Nightfall, Decimation, Spell Lock to
+--            interrupt and Health Funnel in a fight.
 --   Rogue:   Eviscerate when your combo points will (nearly) kill, or you're at max.
 --   Paladin: Seal of Righteousness missing or running out, no aura, no blessing on you, Judgement and Holy Strike ready.
 --   Everyone: gear badly damaged, running low on food (and water for hunters),
@@ -2113,8 +2116,8 @@ end
 -- warlock sees only Demon Skin and the Imp; Voidwalker and healthstones come
 -- at 10, Demon Armor at 20...). Out of combat unless said.
 --   Armor     - neither Demon Skin nor Demon Armor on you (the best you know)
---   Demon     - no pet out (the best demon you can summon: Felhunter, Succubus,
---               Voidwalker, then Imp; one that needs a shard only with a shard)
+--   Demon     - no pet out (the demon you summoned last, else the best you can summon;
+--               one that needs a shard only with a shard). Quiet after Demonic Sacrifice
 --   Shards 0  - no Soul Shards while you know a spell that needs one (Drain Soul a mob)
 --   Healthstone - you can make one, have a shard, and carry none
 --   Life Tap  - mana under half and health over 80%, out of combat: free mana
@@ -2124,20 +2127,13 @@ if playerClass == "WARLOCK" then
 	local DEMON_ARMOR = { 706, 1086, 11733, 11734, 11735 }
 	local LIFE_TAP = { 1454, 1455, 1456, 11687, 11688, 11689 }
 	local CREATE_HS = { 6201, 6202, 5699, 11729, 11730 }
-	local DEMONS = { -- best first: {spell, name, needs a shard}
-		{ 691, "Felhunter", true }, { 712, "Succubus", true }, { 697, "Voidwalker", true }, { 688, "Imp", false },
-	}
 	local SOUL_SHARD = 6265
-	local HEALTHSTONES = { 5512, 19004, 19005, 5511, 19006, 19007, 5509, 19008, 19009, 5510, 19010, 19011, 9421, 19012, 19013 }
 	local function items(id)
 		local f = (C_Item and C_Item.GetItemCount) or GetItemCount
 		return f and plain(safe(f, id)) or 0
 	end
 	local function knows(id) return IsPlayerSpell and plain(safe(IsPlayerSpell, id)) and true or false end
-	local function anyHealthstone()
-		for _, id in ipairs(HEALTHSTONES) do if items(id) > 0 then return true end end
-		return false
-	end
+	local function anyHealthstone() return ns.Warlock.Healthstone() ~= nil end
 	local function share(cur, max)
 		cur, max = plain(cur), plain(max)
 		if type(cur) ~= "number" or type(max) ~= "number" or max <= 0 then return nil end
@@ -2152,7 +2148,7 @@ if playerClass == "WARLOCK" then
 		if not id then return false end
 		local skin, h1 = selfAura("demon skin")
 		local armor, h2 = selfAura("demon armor")
-		if skin or armor or h1 or h2 then return false end
+		if skin or armor or h1 or h2 or selfAura("fel armor") then return false end
 		if armorTile.iconId ~= id then
 			armorTile.tex:SetTexture(ns.spellTexture(id, "Interface\\Icons\\Spell_Shadow_RagingScream"))
 			armorTile.iconId = id
@@ -2160,23 +2156,25 @@ if playerClass == "WARLOCK" then
 		return true, knownRank(DEMON_ARMOR) and "Demon Armor" or "Demon Skin"
 	end)
 
+	-- Demonic Sacrifice's buffs last 2 hours on Forever and end when you summon:
+	-- with one on you, having no demon is the point.
+	local SACRIFICE_SET = set({ 18789, 18790, 18791, 18792 })
 	local demonTile
 	demonTile = ns.AddReminder("lockDemon", "ZydeForeverLockDemon", ns.spellTexture(688, "Interface\\Icons\\Spell_Shadow_SummonImp"), function(preview)
 		if preview then return true, "Demon" end
 		if not on() or not quietTime() then return false end
 		if plain(UnitExists("pet")) and not plain(UnitIsDead("pet")) then return false end
 		if plain(IsMounted and IsMounted()) then return false end
-		local shards = items(SOUL_SHARD)
-		for _, d in ipairs(DEMONS) do
-			if knows(d[1]) and (not d[3] or shards > 0) then
-				if demonTile.iconId ~= d[1] then
-					demonTile.tex:SetTexture(ns.spellTexture(d[1], "Interface\\Icons\\Spell_Shadow_SummonImp"))
-					demonTile.iconId = d[1]
-				end
-				return true, d[2]
-			end
+		local sacrificed, hidden = hasAura("player", "HELPFUL", SACRIFICE_SET)
+		if sacrificed or hidden then return false end
+		-- (the one the Summon demon key brings out: WarlockCare.lua)
+		local id, name = ns.Warlock.Demon()
+		if not id then return false end
+		if demonTile.iconId ~= id then
+			demonTile.tex:SetTexture(ns.spellTexture(id, "Interface\\Icons\\Spell_Shadow_SummonImp"))
+			demonTile.iconId = id
 		end
-		return false
+		return true, name .. ns.Warlock.DemonKey()
 	end)
 
 	ns.AddReminder("lockShards", "ZydeForeverLockShards", "Interface\\Icons\\INV_Misc_Gem_Amethyst_02", function(preview)
@@ -2192,7 +2190,7 @@ if playerClass == "WARLOCK" then
 		if preview then return true, "Healthstone" end
 		if not on() or not quietTime() then return false end
 		if not knownRank(CREATE_HS) or items(SOUL_SHARD) < 1 or anyHealthstone() then return false end
-		return true, "Healthstone"
+		return true, "Healthstone" .. ns.Warlock.StoneKey()
 	end)
 
 	ns.AddReminder("lockLifeTap", "ZydeForeverLockLifeTap", icon(LIFE_TAP, "Spell_Shadow_BurningSpirit"), function(preview)
@@ -2202,5 +2200,167 @@ if playerClass == "WARLOCK" then
 		local life = share(UnitHealth("player"), UnitHealthMax("player"))
 		if not mana or not life or mana >= 0.5 or life <= 0.8 then return false end
 		return true, "Life Tap"
+	end)
+
+	-- Fight tiles.
+	--   Too far    - your target is out of Shadow Bolt's reach
+	--   Nightfall  - your next Shadow Bolt is instant (Shadow Trance)
+	--   Decimation - Soul Fire is fast and takes no shard for a few seconds
+	--   Spell Lock - your target is casting and your Felhunter can stop it
+	--   Health Funnel - your demon is under 35% and you're over 50%
+	local SHADOW_BOLT = { 686, 695, 705, 1088, 1106, 7641, 11659, 11660, 11661, 25307 }
+	local SOUL_FIRE = { 6353, 17924 }
+	local HEALTH_FUNNEL = { 755, 3698, 3699, 3700, 11693, 11694, 11695 }
+	local TRANCE_SET = set({ 17941 })
+	local LOCK_CD = { [19244] = 30, [19647] = 24 } -- Spell Lock, by rank
+
+	ns.AddReminder("lockRange", "ZydeForeverLockRange", icon(SHADOW_BOLT, "Spell_Shadow_ShadowBolt"), function(preview)
+		if preview then return true, "Too far" end
+		if not on() or not hostileTarget() or UnitOnTaxi("player") then return false end
+		local id = knownRank(SHADOW_BOLT)
+		if not id or inRange(id) ~= false then return false end
+		return true, "|cffff4444Too far|r"
+	end)
+
+	local tranceTile
+	tranceTile = ns.AddReminder("lockNightfall", "ZydeForeverLockNightfall", ns.spellTexture(17941, "Interface\\Icons\\Spell_Shadow_Twilight"), function(preview)
+		if preview then return true, "Shadow Bolt!" end
+		if not on() then return false end
+		local found = hasAura("player", "HELPFUL", TRANCE_SET)
+		if not found then
+			-- Buffs can be hidden in a dungeon; the game's own button glow isn't.
+			local id = knownRank(SHADOW_BOLT)
+			local overlay = C_SpellActivationOverlay and C_SpellActivationOverlay.IsSpellOverlayed or IsSpellOverlayed
+			found = id and overlay and plain(safe(overlay, id))
+		end
+		if not found then return false end
+		blink(tranceTile, true)
+		return true, "Shadow Bolt!"
+	end)
+
+	ns.AddReminder("lockDecimation", "ZydeForeverLockDecimation", icon(SOUL_FIRE, "Spell_Fire_Fireball02"), function(preview)
+		if preview then return true, "Soul Fire" end
+		if not on() or not inCombat() or not hostileTarget() or not knownRank(SOUL_FIRE) then return false end
+		local buffs = ns.PlayerBuffs and ns.PlayerBuffs()
+		for _, a in ipairs(buffs and buffs.list or {}) do
+			if a.name == "Decimation" then return ready(SOUL_FIRE), "Soul Fire" end
+		end
+		return false
+	end)
+
+	-- Spell Lock sits on the pet bar. Its cooldown there can be hidden in a
+	-- fight, so the last cast is timed here too.
+	local lockUsed, lockCD = 0, 0
+	local petEv = CreateFrame("Frame")
+	pcall(petEv.RegisterUnitEvent, petEv, "UNIT_SPELLCAST_SUCCEEDED", "pet")
+	petEv:SetScript("OnEvent", function(_, _, _, _, spellID)
+		spellID = plain(spellID)
+		if spellID and LOCK_CD[spellID] then lockUsed, lockCD = GetTime(), LOCK_CD[spellID] end
+	end)
+	local function spellLockReady()
+		if GetTime() - lockUsed < lockCD then return false end
+		if not GetPetActionInfo then return false end
+		for i = 1, (NUM_PET_ACTION_SLOTS or 10) do
+			if plain((safe(GetPetActionInfo, i))) == "Spell Lock" then
+				local start, duration = safe(GetPetActionCooldown, i)
+				start, duration = plain(start), plain(duration)
+				return not (start and duration and duration > GCD and start + duration > GetTime())
+			end
+		end
+		return false
+	end
+	local spellLockTile
+	spellLockTile = ns.AddReminder("lockSpellLock", "ZydeForeverLockSpellLock", ns.spellTexture(19244, "Interface\\Icons\\Spell_Shadow_MindRot"), function(preview)
+		if preview then return true, "Interrupt!" end
+		if not on() or not hostileTarget() then return false end
+		if not plain(UnitExists("pet")) or plain(UnitIsDead("pet")) ~= false then return false end
+		local casting, _, _, _, _, _, _, castLocked = UnitCastingInfo("target")
+		local channel, _, _, _, _, _, chanLocked = UnitChannelInfo("target")
+		casting, channel = plain(casting), plain(channel)
+		if not casting and not channel then return false end
+		if casting and plain(castLocked) == true then return false end
+		if not casting and plain(chanLocked) == true then return false end
+		if not spellLockReady() then return false end
+		blink(spellLockTile, true)
+		return true, "Interrupt!"
+	end)
+
+	ns.AddReminder("lockFunnel", "ZydeForeverLockFunnel", icon(HEALTH_FUNNEL, "Spell_Shadow_LifeDrain"), function(preview)
+		if preview then return true, "Heal demon" end
+		if not on() or not inCombat() or not knownRank(HEALTH_FUNNEL) then return false end
+		if not plain(UnitExists("pet")) or plain(UnitIsDead("pet")) ~= false then return false end
+		if plain(UnitChannelInfo("player")) then return false end
+		local demon = share(UnitHealth("pet"), UnitHealthMax("pet"))
+		local you = share(UnitHealth("player"), UnitHealthMax("player"))
+		if not demon or demon >= 0.35 or not you or you <= 0.5 then return false end
+		return true, "Heal demon"
+	end)
+
+	-- Getting ready, out of combat and out of town.
+	--   Soulstone    - in a group: you can make or use one and nobody has it on
+	--   Weapon stone - Forever's Firestone and Spellstone are 2 hour weapon buffs;
+	--                  shown when your weapon has none or it is nearly out
+	local CREATE_SS = { 693, 20752, 20755, 20756, 20757 }
+	local CREATE_FIRE, CREATE_SPELL = { 6366, 17951, 17952, 17953 }, { 2362, 17727, 17728 }
+	local WEAPON_WARN, WEAPON_TIME = 120, 7200
+	if ns.Warlock then ns.Warlock.knowsSoulstone = function() return knownRank(CREATE_SS) ~= nil end end
+	local function carried(word)
+		return ns.Warlock and ns.Warlock.BagItem(word)
+	end
+
+	local stoneAt, stoneOn = -10, false -- (looking over a whole raid's buffs: every 2 seconds is plenty)
+	local function soulstoneOut()
+		if GetTime() - stoneAt < 2 then return stoneOn end
+		stoneAt, stoneOn = GetTime(), false
+		if not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName) then return false end
+		local units = { "player" }
+		local raid = IsInRaid and IsInRaid()
+		for i = 1, raid and 40 or 4 do units[#units + 1] = (raid and "raid" or "party") .. i end
+		for _, unit in ipairs(units) do
+			if plain(UnitExists(unit)) and safe(C_UnitAuras.GetAuraDataBySpellName, unit, "Soulstone Resurrection", "HELPFUL") ~= nil then
+				stoneOn = true
+				break
+			end
+		end
+		return stoneOn
+	end
+	ns.AddReminder("lockSoulstone", "ZydeForeverLockSoulstone", "Interface\\Icons\\Spell_Shadow_SoulGem", function(preview)
+		if preview then return true, "Soulstone" end
+		if not on() or not quietTime() or plain(IsResting()) or not IsInGroup() or not knownRank(CREATE_SS) then return false end
+		local id = carried("soulstone")
+		if not id and items(SOUL_SHARD) < 1 then return false end
+		if soulstoneOut() then return false end
+		if not id then return true, "Make a Soulstone" end
+		local f = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
+		local start, duration
+		if f then start, duration = safe(f, id) end
+		start, duration = plain(start), plain(duration)
+		if start and duration and duration > GCD and start + duration > GetTime() then return false end
+		return true, "Use your Soulstone"
+	end)
+
+	-- (a stone you just used counts even if the game doesn't list it as a weapon buff)
+	local weaponUsed = -WEAPON_TIME
+	local useEv = CreateFrame("Frame")
+	useEv:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+	useEv:SetScript("OnEvent", function(_, _, _, _, spellID)
+		spellID = plain(spellID)
+		local name = spellID and C_Spell and C_Spell.GetSpellName and plain(safe(C_Spell.GetSpellName, spellID))
+		if type(name) == "string" and not name:find("^Create") and (name:find("Firestone") or name:find("Spellstone")) then
+			weaponUsed = GetTime()
+		end
+	end)
+	ns.AddReminder("lockWeapon", "ZydeForeverLockWeapon", "Interface\\Icons\\INV_Misc_Gem_Bloodstone_02", function(preview)
+		if preview then return true, "Weapon stone" end
+		if not on() or not quietTime() or plain(IsResting()) or not GetWeaponEnchantInfo then return false end
+		if not GetInventoryItemID("player", 16) or not (knownRank(CREATE_FIRE) or knownRank(CREATE_SPELL)) then return false end
+		if GetTime() - weaponUsed < WEAPON_TIME - WEAPON_WARN then return false end
+		local has, msLeft = GetWeaponEnchantInfo()
+		has, msLeft = plain(has), plain(msLeft)
+		if has == nil then return false end -- (hidden: stay quiet)
+		if has and not (msLeft and msLeft / 1000 < WEAPON_WARN) then return false end
+		if carried("firestone") or carried("spellstone") then return true, "Use your weapon stone" end
+		if items(SOUL_SHARD) < 1 then return false end
+		return true, "Make a weapon stone"
 	end)
 end
