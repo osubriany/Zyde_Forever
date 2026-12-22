@@ -405,7 +405,53 @@ local function carriedRanks()
 	return ranks
 end
 
-local function grimoireStatus(spell, id, carried)
+local function offerInfo(index)
+	if C_MerchantFrame and C_MerchantFrame.GetItemInfo then
+		local info = C_MerchantFrame.GetItemInfo(index)
+		if info then return info.price, info.numAvailable, info.isUsable, info.hasExtendedCost end
+	elseif GetMerchantItemInfo then
+		local _, _, price, _, stock, _, usable, extended = GetMerchantItemInfo(index)
+		return price, stock, usable, extended
+	end
+end
+
+-- Compare the whole trainer list, even when the next rank is on another page.
+-- Don't recommend a lower rank while higher books are still loading.
+local waitingForBooks = false
+local function bestOffers(count)
+	local best, pending, missingLink = {}, {}, false
+	local level, money = UnitLevel("player"), GetMoney()
+	local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+	waitingForBooks = false
+	for i = 1, count do
+		local link = plain(safe(GetMerchantItemLink, i))
+		if not link then
+			missingLink, waitingForBooks = true, true
+		else
+			local spell = link:match("%[Grimoire of (.-)%]")
+			if spell then
+				local name, rank = spell:match("^(.-) %(Rank (%d+)%)$")
+				name, rank = name or spell, tonumber(rank) or 1
+				local price, stock, usable, extended = offerInfo(i)
+				local _, _, _, _, required = safe(getInfo, link)
+				if not price or not required then
+					pending[name] = math.max(pending[name] or 0, rank)
+					waitingForBooks = true
+				elseif required <= level and price <= money and stock ~= 0 and usable ~= false and not extended
+					and (not best[name] or rank > best[name].rank) then
+					best[name] = { rank = rank, index = i }
+				end
+			end
+		end
+	end
+	if missingLink then return {} end
+	for name, rank in pairs(pending) do
+		if best[name] and rank > best[name].rank then best[name] = nil end
+	end
+	return best
+end
+
+local function grimoireStatus(spell, id, carried, best, index)
 	local name, rank = spell:match("^(.-) %(Rank (%d+)%)$")
 	local family = familyFor[name or spell]
 	if not family then return end
@@ -421,7 +467,15 @@ local function grimoireStatus(spell, id, carried)
 	end
 	if not known then return "|cffffcc33?|r", "Summon your " .. family .. " to check this book." end
 	if learned == 0 then return "|cffffcc33?|r", family .. " knows this ability, but the rank is unavailable." end
-	return "|cff66ff88New|r", family .. " has not learned this rank. Check the level requirement."
+	local pick = best[name or spell]
+	if pick and pick.index == index then
+		return "|cff66ff88Buy|r", "Highest unlearned rank you can use and afford for your " .. family .. "."
+	end
+	if pick and rank and pick.rank > tonumber(rank) then
+		local page = math.ceil(pick.index / (MERCHANT_ITEMS_PER_PAGE or 10))
+		return "|cffbbbbbbSkip|r", ("Buy %s (Rank %d) on page %d instead."):format(name, pick.rank, page)
+	end
+	return "|cffbbbbbbNew|r", family .. " has not learned this rank. Check the level requirement and price."
 end
 
 -- Merchant buttons are reused for every page and for buyback.
@@ -431,7 +485,7 @@ local function updateBooks(buyback)
 	if not show and not next(badges) then return end
 	local perPage = MERCHANT_ITEMS_PER_PAGE or 10
 	local count = show and GetMerchantNumItems() or 0
-	local carried
+	local carried, best
 	for i = 1, perPage do
 		local button = _G["MerchantItem" .. i .. "ItemButton"]
 		local badge = badges[i]
@@ -439,12 +493,14 @@ local function updateBooks(buyback)
 		if show and button then
 			local index = ((MerchantFrame.page or 1) - 1) * perPage + i
 			local link = index <= count and plain(safe(GetMerchantItemLink, index))
+			if index <= count and not link then waitingForBooks = true end
 			local title = link and link:match("%[(.-)%]")
 			local spell = title and title:match("^Grimoire of (.+)")
 			local label, note
 			if spell then
 				carried = carried or carriedRanks()
-				label, note = grimoireStatus(spell, tonumber(link:match("item:(%d+)")), carried)
+				best = best or bestOffers(count)
+				label, note = grimoireStatus(spell, tonumber(link:match("item:(%d+)")), carried, best, index)
 			end
 			if label then
 				if not badge then
@@ -468,6 +524,7 @@ end
 
 local hooked, pendingBooks
 local function bookEvent(_, event)
+	if event == "GET_ITEM_INFO_RECEIVED" and not waitingForBooks then return end
 	if not ns.F("grimoires") then
 		if not event then updateBooks() end
 		return
@@ -477,7 +534,13 @@ local function bookEvent(_, event)
 		if MerchantFrame_UpdateBuybackInfo then hooksecurefunc("MerchantFrame_UpdateBuybackInfo", function() updateBooks(true) end) end
 		hooked = true
 	end
-	if event == "MERCHANT_UPDATE" or event == "BAG_UPDATE_DELAYED" then
+	if event == "GET_ITEM_INFO_RECEIVED" then
+		waitingForBooks = false
+		if not MerchantFrame or not MerchantFrame:IsShown() then return end
+		C_Timer.After(0, function() updateBooks() end)
+		return
+	end
+	if event == "MERCHANT_UPDATE" or event == "BAG_UPDATE_DELAYED" or event == "PLAYER_MONEY" then
 		if MerchantFrame and MerchantFrame:IsShown() then updateBooks() end
 		return
 	end
@@ -490,7 +553,7 @@ local function bookEvent(_, event)
 	end)
 end
 local trainer = CreateFrame("Frame")
-for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED", "PET_SPELLS_CHANGED", "MERCHANT_SHOW", "MERCHANT_UPDATE", "BAG_UPDATE_DELAYED" }) do
+for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED", "PET_SPELLS_CHANGED", "MERCHANT_SHOW", "MERCHANT_UPDATE", "BAG_UPDATE_DELAYED", "PLAYER_MONEY", "GET_ITEM_INFO_RECEIVED" }) do
 	pcall(trainer.RegisterEvent, trainer, event)
 end
 trainer:RegisterUnitEvent("UNIT_PET", "player")
