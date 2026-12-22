@@ -2017,7 +2017,7 @@ local CATEGORIES = {
 			{ "demonCare", section = "Demon & Healthstone", children = {},
 				hint = "Summon your last demon, use or create a Healthstone, and get Torment reminders.\n\nSet keys in Options > Keybindings > Zyde Forever." },
 			{ "grimoires", section = "Demon training", children = {},
-				hint = "Known = learned. Bag = already carried. New = unlearned. For ?, summon that demon and check the rank." },
+				hint = "Trainer labels: Known = learned, Bag = carried, New = unlearned. A ? means the demon or rank is unconfirmed." },
 			{ "stoneGuide", section = "Group utility", children = {},
 				hint = "Prefer a healer who can resurrect the group. Follow raid assignments first." },
 		}, classPage = true },
@@ -2576,6 +2576,9 @@ local function buildOptions()
 						end
 					end
 				end
+			end
+			if e[1] == "grimoires" and ns.Warlock then
+				y = ns.Warlock.AddDemonChecklist(host, x + INDENT, y, COL_W - INDENT - 24)
 			end
 			if e.hint then
 				local hint = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")

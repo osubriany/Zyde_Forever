@@ -324,6 +324,40 @@ for family, names in pairs(schools) do
 	for _, name in ipairs(names) do familyFor[name] = family end
 end
 
+local function recordedBooks()
+	local books = db().demonRanks
+	return books and books[me()]
+end
+
+local checklist = {}
+local function refreshChecklist()
+	local books = recordedBooks()
+	for family, label in pairs(checklist) do
+		if books and books[family] then
+			label:SetText("|cff66ff88Scanned|r")
+		elseif ns.F("grimoires") then
+			label:SetText("|cffffcc33Summon|r")
+		else
+			label:SetText("|cffaaaaaaTracking off|r")
+		end
+	end
+end
+
+function W.AddDemonChecklist(host, x, y, width)
+	for i = #DEMONS, 1, -1 do
+		local family = DEMONS[i][2]
+		local name = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		name:SetPoint("TOPLEFT", x, y - 4)
+		name:SetText(family)
+		local status = host:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		status:SetPoint("TOPRIGHT", host, "TOPLEFT", x + width, y - 4)
+		checklist[family] = status
+		y = y - 17
+	end
+	refreshChecklist()
+	return y
+end
+
 local function scanDemon()
 	if not ns.F("grimoires") or not demonOut() then return end
 	local family = plain(safe(UnitCreatureFamily, "pet"))
@@ -355,6 +389,7 @@ local function scanDemon()
 	local known = d.demonRanks[key][family] or {}
 	for name, rank in pairs(ranks) do known[name] = math.max(known[name] or 0, rank) end
 	d.demonRanks[key][family] = known
+	refreshChecklist()
 end
 
 local function grimoireStatus(title, id)
@@ -363,8 +398,7 @@ local function grimoireStatus(title, id)
 	local name, rank = spell:match("^(.-) %(Rank (%d+)%)$")
 	local family = familyFor[name or spell]
 	if not family then return end
-	local books = db().demonRanks
-	local character = books and books[me()]
+	local character = recordedBooks()
 	local known = character and character[family]
 	local learned = known and known[name or spell]
 	if learned and (not rank or rank == "1" or learned >= tonumber(rank)) then
@@ -441,7 +475,12 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "SPELLS_CHANGED", "PET_SPELLS_
 end
 trainer:RegisterUnitEvent("UNIT_PET", "player")
 trainer:SetScript("OnEvent", bookEvent)
-ns.OnFeatureChanged(function(key) if key == "grimoires" then bookEvent() end end)
+ns.OnFeatureChanged(function(key)
+	if key == "grimoires" then
+		refreshChecklist()
+		bookEvent()
+	end
+end)
 
 ---------------------------------------------------------------------------
 -- Events
