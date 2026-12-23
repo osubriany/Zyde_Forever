@@ -2118,7 +2118,7 @@ end
 --   Armor     - neither Demon Skin nor Demon Armor on you (the best you know)
 --   Demon     - no pet out (the demon you summoned last, else the best you can summon;
 --               one that needs a shard only with a shard). Quiet after Demonic Sacrifice
---   Shards 0  - no Soul Shards while you know a spell that needs one (Drain Soul a mob)
+--   Shards    - empty anywhere, or below the warning threshold outside resting areas
 --   Healthstone - you can make one, have a shard, and carry none
 --   Life Tap  - mana under half and health over 80%, out of combat: free mana
 ---------------------------------------------------------------------------
@@ -2178,11 +2178,18 @@ if playerClass == "WARLOCK" then
 	end)
 
 	ns.AddReminder("lockShards", "ZydeForeverLockShards", "Interface\\Icons\\INV_Misc_Gem_Amethyst_02", function(preview)
-		if preview then return true, "Shards 0" end
+		if preview then return true, "|cffffd100Low shards (2/3)|r" end
 		if not on() or not quietTime() then return false end
-		if not (knows(697) or knownRank(CREATE_HS)) then return false end
-		if items(SOUL_SHARD) > 0 then return false end
-		return true, "Shards 0"
+		if not (knows(697) or knownRank(CREATE_HS) or knows(1120)) then return false end
+		local count = ns.Warlock.Shards()
+		-- Keep the original empty warning even with threshold warnings off.
+		if count > 0 and (not ns.F("soulShards") or count >= ns.Warlock.GetWarn() or plain(IsResting())) then
+			return false
+		end
+		local goal = ns.Warlock.GetGoal()
+		local amount = goal > 0 and (count .. "/" .. goal) or tostring(count)
+		local label = count == 0 and "|cffff4033No shards" or "|cffffd100Low shards"
+		return true, label .. " (" .. amount .. ")|r"
 	end)
 
 	local hsTile

@@ -1,7 +1,7 @@
 -- Zyde_Forever: warlock care, the warlock's side of hunter ammo and pet care.
 --   Soul shards (option soulShards)
 --     * How many you carry, as an extra line in the XP readout (yellow below warning, red at 0).
---     * A warning when you leave a town or inn low on them.
+--     * A reminder away from town and an alert when leaving a resting area low.
 --   Demon care (option demonCare)
 --     * "Summon demon" key: the demon you summoned last (else the best you know), or your
 --       Imp with no shard for it. In a fight Fel Domination goes first, if you know it.
@@ -199,14 +199,14 @@ end
 
 function W.SetWarn(n, quiet)
 	if not n then
-		print(P .. ("leaving-town shard warning below %d. Use /zyde shardwarn <number> to change it (0 turns it off)")
+		print(P .. ("low shard warning below %d. Use /zyde shardwarn <number> to change it (0 turns it off)")
 			:format(W.GetWarn()))
 		return
 	end
 	db().shardWarn = n
 	readoutSoon()
 	if quiet then return end
-	print(P .. (n > 0 and ("will warn when leaving town with fewer than %d Soul Shards"):format(n) or "leaving-town shard warning off"))
+	print(P .. (n > 0 and ("will warn below %d Soul Shards outside resting areas"):format(n) or "low shard warning off (empty reminder remains)"))
 end
 
 ---------------------------------------------------------------------------

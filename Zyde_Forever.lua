@@ -199,7 +199,7 @@ local FEATURES = {
 	{ key = "ammo", class = "HUNTER", short = "count, refill, warning", label = "Hunter ammo", desc = "Arrows or bullets left and how long they last (in the XP readout), a warning when you leave town low, and a Fill quiver button at ammo vendors (hunters)" },
 	{ key = "autoTrack", class = "HUNTER", short = "tracking picks itself", label = "Auto tracking", desc = "Turns on the tracking for the kind of enemy most around you (Beasts, Humanoids, Undead, Demons, Elementals, Giants, Dragonkin), counting your target and quest mobs most. Switches out of combat only, at most every 10 seconds, and only when a new kind clearly leads. Leaves it alone for 2 minutes after you pick a tracking yourself, and while Find Herbs, Find Minerals or Find Treasure is on. /zyde trackdebug shows what it sees (hunters)" },
 	{ key = "petCare", class = "HUNTER", short = "feed, call, Growl", label = "Hunter pet care", desc = "Keys to feed your pet the right food and to call or revive it, with reminders when it's hungry or missing, and a Growl autocast reminder: off in a group, on when solo. Starting Feed Pet (ring, bar or key) opens a picker at your mouse with every food your pet eats, best first, and how much each helps: click one to feed it (hunters)" },
-	{ key = "soulShards", class = "WARLOCK", short = "count, town warning", label = "Soul shards", desc = "Show your Soul Shard count in the XP readout. Hover over it for Healthstone and Soulstone details. Set the warning below or use /zyde shardwarn." },
+	{ key = "soulShards", class = "WARLOCK", short = "count, low warnings", label = "Soul shards", desc = "Show your Soul Shard count in the XP readout. Hover over it for Healthstone and Soulstone details. Set the warning below or use /zyde shardwarn." },
 	{ key = "grimoires", class = "WARLOCK", short = "demon trainer books", label = "Grimoire labels", desc = "Highlight the best rank to buy for each ability at demon trainers. Summon each demon once to record its spells." },
 	{ key = "stoneGuide", class = "WARLOCK", short = "suggest a recipient", label = "Soulstone guidance", desc = "Suggest a Priest, Paladin or Shaman in the Soulstone reminder, favoring healers. Hover your shard readout for the active Soulstone and time left." },
 	{ key = "demonCare", class = "WARLOCK", short = "summon, stone, Torment", label = "Demon care", desc = "Two keys (Options > Keybindings > Zyde Forever). Summon demon: the demon you summoned last, or your Imp with no shard for it; in a fight it uses Fel Domination first if you know it. Healthstone: uses the best one you carry, or makes one when you have none. Also a Torment autocast reminder: off in a group, on when solo (warlocks)" },
@@ -2013,7 +2013,7 @@ local CATEGORIES = {
 		-- Only entries for the current class survive the normal feature filter.
 		{ "My Class", {
 			{ "soulShards", section = "Resources", children = { "shardGoal", "shardWarn" },
-				hint = "Drain Soul highlights below your goal near the end of a fight. Set Warn below to 0 to silence town warnings." },
+				hint = "Drain Soul highlights below your goal near the end of a fight. Warn below controls the low shard reminder and leaving-town alert. At 0, only the empty reminder remains." },
 			{ "demonCare", section = "Demon & Healthstone", children = {},
 				hint = "Summon your last demon, use or create a Healthstone, and get Torment reminders.\n\nSet keys in Options > Keybindings > Zyde Forever." },
 			{ "grimoires", section = "Demon training", children = {},
@@ -2073,7 +2073,7 @@ local function buildOptions()
 		},
 		shardWarn = {
 			label = "Warn below", min = 0, max = 20, parent = "soulShards",
-			desc = "Warn when you leave town with fewer than this many Soul Shards. The default is 3.",
+			desc = "Below this count, show a reminder between fights outside resting areas and sound an alert when leaving town. Default 3.",
 			get = function() return ns.Warlock.GetWarn() end,
 			set = function(v) ns.Warlock.SetWarn(v, true) end,
 		},
@@ -2885,7 +2885,7 @@ ns.ZydeCommands = {
 	{ cmd = "/zyde vendor", about = "Turn the vendor, auction and keep advice on or off." },
 	{ cmd = "/zyde ammovendor", about = "Hunters: waypoint to the nearest arrow or bullet vendor." },
 	{ cmd = "/zyde ammowarn <number>", paste = "/zyde ammowarn ", about = "Hunters: warn when leaving town with fewer shots than this. 0 turns it off." },
-	{ cmd = "/zyde shardwarn <number>", paste = "/zyde shardwarn ", about = "Warlocks: warn when leaving town with fewer Soul Shards than this. 0 turns it off." },
+	{ cmd = "/zyde shardwarn <number>", paste = "/zyde shardwarn ", about = "Warlocks: warn below this count outside resting areas. 0 keeps only the empty reminder." },
 	{ cmd = "/zyde questrange <yards>", paste = "/zyde questrange ", about = "How far away quest objects are spotted." },
 	{ cmd = "/zyde questheight <pixels>", paste = "/zyde questheight ", about = "The tallest the quest tracker gets before it scrolls. 0 goes to the bottom of the screen." },
 	{ cmd = "/zyde quest <id>", paste = "/zyde quest ", about = "Whether that quest is flagged complete, and its name from Questie." },

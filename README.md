@@ -54,7 +54,7 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
     - a totem out of range (you no longer have its buff)
     - no Ankh when you can Reincarnate
   - **Warlock:**
-    - demon armor, demon or Healthstone missing, no Soul Shards, Life Tap between fights
+    - demon armor, demon or Healthstone missing, low or empty Soul Shards, Life Tap between fights
     - a Soulstone in a group, a Firestone or Spellstone on your weapon
     - target **too far**, Nightfall and Decimation ready, Spell Lock to interrupt, Health Funnel needed
   - **Everyone:** Well-Rested running low, gear needing repair, low on food or water.
@@ -82,7 +82,7 @@ Every feature can be turned on or off on its own. Type `/zyde` in game to open t
 
 ### Warlock
 Open `/zyde` and choose **My Class** to configure your Warlock.
-- **Soul shards** shows your count in the XP readout. **Warn below** defaults to 3 shards when leaving town or an inn. Set it to 0 to keep the count without the warning.
+- **Soul shards** shows your count in the XP readout. **Warn below** defaults to 3. Below that count, the reminder bar shows low shards between fights outside resting areas. Leaving town or an inn also triggers a message and sound. Set it to 0 to keep only the empty-shard reminder.
 - **Shard goal** sets when Ability highlight stops suggesting Drain Soul (default 3, 0 disables the suggestion). Hover the shard count for your goal, excess shards and dedicated soul bag usage.
 - **Grimoire labels** remembers each summoned demon's spellbook per character. The Demon training checklist shows **Summon** until Zyde reads that demon's spellbook, then **Scanned**. English trainer books show **Known** for learned ranks, **Bag** for unlearned books you carry, **Buy** for the highest unlearned rank you can use and afford per ability, **Skip** when you carry a higher rank or can buy one (hover for the page), **New** for other unlearned ranks and **?** when the demon or rank needs checking. New ranks may still require a higher level.
 - **Soulstone guidance** suggests a living, connected Priest, Paladin or Shaman in the group reminder, preferring the healer. Check assignments first. Hover the shard count to see a detected Soulstone and remaining time when available.
@@ -194,7 +194,7 @@ Troubleshooting:
 | Command | What it shows |
 |---|---|
 | `/zyde petdebug` | Your pet's mood, buffs and food, as the game reports them |
-| `/zyde shardwarn <number>` | Warlocks: warn when leaving town with fewer Soul Shards than this (default 3, 0 = off) |
+| `/zyde shardwarn <number>` | Warlocks: low shard threshold outside resting areas (default 3, 0 = empty reminder only) |
 | `/zyde rangedebug` | Your target's range readings (hunters: Auto Shot, Wing Clip; warriors: Rend, Hamstring, Sunder; ~10 yd) |
 | `/zyde mapnotes` | How many map markers you have; `/zyde mapnotes clear` removes all markers from the map that is open |
 | `/zyde auradebug` | Your target's debuffs as the game reports them (name, spell ID, stacks) |
