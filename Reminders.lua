@@ -2304,9 +2304,10 @@ if playerClass == "WARLOCK" then
 	end)
 
 	-- Getting ready, out of combat and out of town.
-	--   Soulstone    - in a group: you can make or use one and nobody has it on
+	--   Soulstone    - in a group: make, use or renew a stone
 	--   Weapon stone - Forever's Firestone and Spellstone are 2 hour weapon buffs;
 	--                  shown when your weapon has none or it is nearly out
+	local SOULSTONE_WARN = 5 * 60
 	local CREATE_SS = { 693, 20752, 20755, 20756, 20757 }
 	local CREATE_FIRE, CREATE_SPELL = { 6366, 17951, 17952, 17953 }, { 2362, 17727, 17728 }
 	local WEAPON_WARN, WEAPON_TIME = 120, 7200
@@ -2318,17 +2319,25 @@ if playerClass == "WARLOCK" then
 	ns.AddReminder("lockSoulstone", "ZydeForeverLockSoulstone", "Interface\\Icons\\Spell_Shadow_SoulGem", function(preview)
 		if preview then return true, "Soulstone" end
 		if not on() or not quietTime() or plain(IsResting()) or not IsInGroup() or not knownRank(CREATE_SS) then return false end
+		local guide = ns.F("stoneGuide")
+		local who, expiry, pick = ns.Warlock.SoulstoneStatus()
+		if who then
+			local left = expiry and expiry - GetTime()
+			if not guide or not left or left <= 0 or left > SOULSTONE_WARN then return false end
+			return true, ("|cffff9933Renew Soulstone on %s (%dm)|r"):format(who, math.ceil(left / 60))
+		end
 		local id = carried("soulstone")
-		if not id and items(SOUL_SHARD) < 1 then return false end
-		local who, _, pick = ns.Warlock.SoulstoneStatus()
-		if who then return false end
-		if not id then return true, "Make a Soulstone" end
+		if not id then
+			if items(SOUL_SHARD) < 1 then return false end
+			if guide and pick then return true, "|cffffd100Make Soulstone for " .. pick .. "|r" end
+			return true, "Make a Soulstone"
+		end
 		local f = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
 		local start, duration
 		if f then start, duration = safe(f, id) end
 		start, duration = plain(start), plain(duration)
 		if start and duration and duration > GCD and start + duration > GetTime() then return false end
-		return true, ns.F("stoneGuide") and pick and ("Soulstone: " .. pick) or "Use your Soulstone"
+		return true, guide and pick and ("|cff66ff88Soulstone " .. pick .. "|r") or "Use your Soulstone"
 	end)
 
 	-- (a stone you just used counts even if the game doesn't list it as a weapon buff)
