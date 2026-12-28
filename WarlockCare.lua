@@ -101,7 +101,8 @@ end
 
 -- Share the group check between the reminder and the XP tooltip.
 local checked, recipient, expires, suggestion = -10
-local rezClasses = { PRIEST = true, PALADIN = true, SHAMAN = true }
+-- Prefer an assigned healer first, then a Priest when roles are tied or unknown.
+local rezPriority = { PRIEST = 2, PALADIN = 1, SHAMAN = 1 }
 function W.SoulstoneStatus()
 	local now = GetTime()
 	if now - checked < 2 then return recipient, expires, suggestion end
@@ -120,8 +121,9 @@ function W.SoulstoneStatus()
 			if name and ns.F("stoneGuide") and plain(safe(UnitIsConnected, unit))
 				and plain(safe(UnitIsDeadOrGhost, unit)) == false then
 				local _, class = safe(UnitClass, unit)
-				if rezClasses[plain(class)] then
-					local score = plain(safe(UnitGroupRolesAssigned, unit)) == "HEALER" and 2 or 1
+				local priority = rezPriority[plain(class)]
+				if priority then
+					local score = priority + (plain(safe(UnitGroupRolesAssigned, unit)) == "HEALER" and 2 or 0)
 					if score > best then best, suggestion = score, name end
 				end
 			end
@@ -584,12 +586,15 @@ ev:RegisterEvent("PLAYER_LOGIN")
 ev:SetScript("OnEvent", function(_, event, _, _, spellID)
 	if event == "PLAYER_LOGIN" then
 		for _, e in ipairs({ "BAG_UPDATE_DELAYED", "SPELLS_CHANGED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD",
-			"PLAYER_UPDATE_RESTING" }) do
+			"PLAYER_UPDATE_RESTING", "GROUP_ROSTER_UPDATE" }) do
 			pcall(ev.RegisterEvent, ev, e)
 		end
 		pcall(ev.RegisterUnitEvent, ev, "UNIT_SPELLCAST_SUCCEEDED", "player")
 		pcall(ev.RegisterUnitEvent, ev, "UNIT_PET", "player")
 		wasResting = plain(IsResting()) and true or false
+	elseif event == "GROUP_ROSTER_UPDATE" then
+		checked = -10
+		return
 	elseif event == "PLAYER_UPDATE_RESTING" then
 		local now = plain(IsResting()) and true or false
 		if wasResting and not now then warnIfLow() end
