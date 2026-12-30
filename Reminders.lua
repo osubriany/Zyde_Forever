@@ -2118,7 +2118,7 @@ end
 --   Armor     - neither Demon Skin nor Demon Armor on you (the best you know)
 --   Demon     - no pet out (the demon you summoned last, else the best you can summon;
 --               one that needs a shard only with a shard). Quiet after Demonic Sacrifice
---   Shards 0  - no Soul Shards while you know a spell that needs one (Drain Soul a mob)
+--   Shards    - empty anywhere, or below the warning threshold outside resting areas
 --   Healthstone - you can make one, have a shard, and carry none
 --   Life Tap  - mana under half and health over 80%, out of combat: free mana
 ---------------------------------------------------------------------------
@@ -2178,11 +2178,18 @@ if playerClass == "WARLOCK" then
 	end)
 
 	ns.AddReminder("lockShards", "ZydeForeverLockShards", "Interface\\Icons\\INV_Misc_Gem_Amethyst_02", function(preview)
-		if preview then return true, "Shards 0" end
+		if preview then return true, "|cffffd100Low shards (2/3)|r" end
 		if not on() or not quietTime() then return false end
-		if not (knows(697) or knownRank(CREATE_HS)) then return false end
-		if items(SOUL_SHARD) > 0 then return false end
-		return true, "Shards 0"
+		if not (knows(697) or knownRank(CREATE_HS) or knows(1120)) then return false end
+		local count = ns.Warlock.Shards()
+		-- Keep the original empty warning even with threshold warnings off.
+		if count > 0 and (not ns.F("soulShards") or count >= ns.Warlock.GetWarn() or plain(IsResting())) then
+			return false
+		end
+		local goal = ns.Warlock.GetGoal()
+		local amount = goal > 0 and (count .. "/" .. goal) or tostring(count)
+		local label = count == 0 and "|cffff4033No shards" or "|cffffd100Low shards"
+		return true, label .. " (" .. amount .. ")|r"
 	end)
 
 	local hsTile
@@ -2297,9 +2304,10 @@ if playerClass == "WARLOCK" then
 	end)
 
 	-- Getting ready, out of combat and out of town.
-	--   Soulstone    - in a group: you can make or use one and nobody has it on
+	--   Soulstone    - in a group: make, use or renew a stone
 	--   Weapon stone - Forever's Firestone and Spellstone are 2 hour weapon buffs;
 	--                  shown when your weapon has none or it is nearly out
+	local SOULSTONE_WARN = 5 * 60
 	local CREATE_SS = { 693, 20752, 20755, 20756, 20757 }
 	local CREATE_FIRE, CREATE_SPELL = { 6366, 17951, 17952, 17953 }, { 2362, 17727, 17728 }
 	local WEAPON_WARN, WEAPON_TIME = 120, 7200
@@ -2308,35 +2316,28 @@ if playerClass == "WARLOCK" then
 		return ns.Warlock and ns.Warlock.BagItem(word)
 	end
 
-	local stoneAt, stoneOn = -10, false -- (looking over a whole raid's buffs: every 2 seconds is plenty)
-	local function soulstoneOut()
-		if GetTime() - stoneAt < 2 then return stoneOn end
-		stoneAt, stoneOn = GetTime(), false
-		if not (C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName) then return false end
-		local units = { "player" }
-		local raid = IsInRaid and IsInRaid()
-		for i = 1, raid and 40 or 4 do units[#units + 1] = (raid and "raid" or "party") .. i end
-		for _, unit in ipairs(units) do
-			if plain(UnitExists(unit)) and safe(C_UnitAuras.GetAuraDataBySpellName, unit, "Soulstone Resurrection", "HELPFUL") ~= nil then
-				stoneOn = true
-				break
-			end
-		end
-		return stoneOn
-	end
 	ns.AddReminder("lockSoulstone", "ZydeForeverLockSoulstone", "Interface\\Icons\\Spell_Shadow_SoulGem", function(preview)
 		if preview then return true, "Soulstone" end
 		if not on() or not quietTime() or plain(IsResting()) or not IsInGroup() or not knownRank(CREATE_SS) then return false end
+		local guide = ns.F("stoneGuide")
+		local who, expiry, pick = ns.Warlock.SoulstoneStatus()
+		if who then
+			local left = expiry and expiry - GetTime()
+			if not guide or not left or left <= 0 or left > SOULSTONE_WARN then return false end
+			return true, ("|cffff9933Renew Soulstone on %s (%dm)|r"):format(who, math.ceil(left / 60))
+		end
 		local id = carried("soulstone")
-		if not id and items(SOUL_SHARD) < 1 then return false end
-		if soulstoneOut() then return false end
-		if not id then return true, "Make a Soulstone" end
+		if not id then
+			if items(SOUL_SHARD) < 1 then return false end
+			if guide and pick then return true, "|cffffd100Make Soulstone for " .. pick .. "|r" end
+			return true, "Make a Soulstone"
+		end
 		local f = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
 		local start, duration
 		if f then start, duration = safe(f, id) end
 		start, duration = plain(start), plain(duration)
 		if start and duration and duration > GCD and start + duration > GetTime() then return false end
-		return true, "Use your Soulstone"
+		return true, guide and pick and ("|cff66ff88Soulstone " .. pick .. "|r") or "Use your Soulstone"
 	end)
 
 	-- (a stone you just used counts even if the game doesn't list it as a weapon buff)
