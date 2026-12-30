@@ -80,6 +80,11 @@ local function myBags()
 	if key and not isEquippedBag(key) and key ~= REAGENT_BAG then list[#list + 1] = key end
 	return list
 end
+-- The bags this window draws. Vendor advice scans 0..NUM_BAG_SLOTS only;
+-- the reagent bag and the keyring sit outside that range.
+function ns.PlayerBagIds()
+	return myBags()
+end
 local function isMine(id) return isEquippedBag(id) or isKeyring(id) end
 -- The bank, while you're at a banker: its main slots (when it has its own bag)
 -- and its bags or tabs, which have the numbers after yours. The keyring is
@@ -126,14 +131,24 @@ end
 -- Bag order marks. Alt+right-click cycles them. The border is the level the
 -- player picked, not quality or gear score. Stored numbers stay put:
 -- 1 was Keep (lowest), 2 was Useful, 3 was Important, 4 was the sell mark.
--- 5 is the new top. Click order climbs: purple, yellow, blue, red, black.
--- Pack order is red, blue, yellow, purple, black, then everything else.
+-- 5 is the new top. Alt+right-click follows the key at the top of the bag,
+-- left to right, for the marks you pick: red, blue, yellow, low, orange,
+-- white, lime, then sell. Set, Quest, and Start are automatic. They are not
+-- in this cycle. Stored mark numbers 1-5 stay put; the three new colors are 6-8.
+-- Bag order shows the whole window in that color order, then set, other,
+-- quest, start, sell, keys, one empty slot with the free-slot count, and
+-- reagents last. Empty reagent slots are one slot with that count.
+-- A set item takes no color mark.
+-- Teal is the old black sell border. Not as important stays its own purple.
 local MARKS = {
-	{ name = "Not as important", r = 0.64, g = 0.22, b = 0.95, cycle = 1, sort = 4 },
-	{ name = "Kinda important", r = 1, g = 0.86, b = 0.08, cycle = 2, sort = 3 },
-	{ name = "Important", r = 0.22, g = 0.45, b = 1, cycle = 3, sort = 2 },
-	{ name = "Sell", r = 0, g = 0, b = 0, cycle = 5, sort = 5, sell = true },
-	{ name = "Super important", r = 0.95, g = 0.08, b = 0.08, cycle = 4, sort = 1 },
+	{ name = "Not as important", r = 0.64, g = 0.22, b = 0.95, cycle = 4, sort = 4 },
+	{ name = "Kinda important", r = 1, g = 0.86, b = 0.08, cycle = 3, sort = 3 },
+	{ name = "Important", r = 0.22, g = 0.45, b = 1, cycle = 2, sort = 2 },
+	{ name = "Sell", r = 0.2, g = 0.9, b = 0.95, cycle = 8, sort = 8, sell = true },
+	{ name = "Super important", r = 0.95, g = 0.08, b = 0.08, cycle = 1, sort = 1 },
+	{ name = "Orange", r = 1, g = 0.5, b = 0.1, cycle = 5, sort = 5 },
+	{ name = "White", r = 0.95, g = 0.95, b = 0.95, cycle = 6, sort = 6 },
+	{ name = "Lime", r = 0.55, g = 1, b = 0.2, cycle = 7, sort = 7 },
 }
 local function markDB() db().bagMark = db().bagMark or {} return db().bagMark end
 function ns.BagMark(id)
@@ -166,6 +181,164 @@ local function addMarkTip(id)
 	end
 end
 local function bagOrderOn() return ns.F and ns.F("bagOrder") end
+
+-- One table: this file is already at Lua's 200-local limit.
+local bagColor = {}
+do
+	bagColor.short = {
+		["Super important"] = "Red",
+		["Important"] = "Blue",
+		["Kinda important"] = "Yellow",
+		["Not as important"] = "Low",
+		["Orange"] = "Orange",
+		["White"] = "White",
+		["Lime"] = "Lime",
+	}
+
+	-- Which bag-order section a slot belongs to. Empty slots are their own
+	-- section, except keyring empties, which stay with Keys.
+	function bagColor.soulbound(bag, slot, info)
+		local bound = info and info.isBound
+		if not ns.isSecret(bound) and bound ~= nil then return bound and true or false end
+		if C_Item and C_Item.IsBound and ItemLocation and ItemLocation.CreateFromBagAndSlot then
+			local ok, loc = pcall(ItemLocation.CreateFromBagAndSlot, ItemLocation, bag, slot)
+			if ok and loc then
+				local ok2, v = pcall(C_Item.IsBound, loc)
+				if ok2 and not ns.isSecret(v) then return v and true or false end
+			end
+		end
+		return false
+	end
+
+	function bagColor.slotGroup(bag, slot, info)
+		if isKeyring(bag) then return "Keys", 0.75, 0.75, 0.75 end
+		local filled = info and not ns.isSecret(info) and info.itemID and not ns.isSecret(info.itemID)
+		if not filled then
+			-- Empty reagent-bag slots stay with the reagents.
+			if HAS_REAGENT and bag == REAGENT_BAG then return "Reagents", 0.45, 0.78, 0.42 end
+			return "Empty", 0.55, 0.55, 0.55
+		end
+		if ns.BagSlotInEquipSet and ns.BagSlotInEquipSet(bag, slot) then
+			local group = ns.BagSlotEquipGroup and ns.BagSlotEquipGroup(bag, slot) or "Set"
+			local r, g, b = 0.15, 0.9, 0.2
+			if ns.EquipSetColor then r, g, b = ns.EquipSetColor(group) end
+			return group, r, g, b
+		end
+		local mark = ns.BagMark(info.itemID)
+		local def = mark and MARKS[mark]
+		if def and def.sell then return "Sell", def.r, def.g, def.b end
+		if def then return bagColor.short[def.name] or def.name, def.r, def.g, def.b end
+		-- Reagents stay together until a color mark moves them.
+		if (HAS_REAGENT and bag == REAGENT_BAG) or (bagColor.isReagent and bagColor.isReagent(info)) then
+			return "Reagents", 0.45, 0.78, 0.42
+		end
+		local scrap = (ns.Scrap and ns.Scrap.Rank and ns.Scrap.Rank(bag, slot)) or (ns.IsMarkedJunk and ns.IsMarkedJunk(info.itemID))
+		local quest = ns.BagQuestKind and ns.BagQuestKind(bag, slot)
+		if scrap and quest ~= "have" and quest ~= "light" then
+			local c = ns.BagQuestColors and ns.BagQuestColors.discard
+			return "Sell", c and c[1] or 0.2, c and c[2] or 0.9, c and c[3] or 0.95
+		end
+		if quest == "have" then
+			local c = ns.BagQuestColors and ns.BagQuestColors.have
+			return "Quest", c and c[1] or 1, c and c[2] or 0.35, c and c[3] or 0.6
+		end
+		if quest == "light" then
+			local c = ns.BagQuestColors and ns.BagQuestColors.light
+			return "Start", c and c[1] or 0.84, c and c[2] or 0.74, c and c[3] or 1
+		end
+		if bagColor.soulbound(bag, slot, info) then return "Soulbound", 0.95, 0.82, 0.45 end
+		return "Not soulbound", 0.85, 0.85, 0.85
+	end
+
+	function bagColor.sectionOrder()
+		local ranks = {}
+		for i = 1, #MARKS do
+			if not MARKS[i].sell then ranks[#ranks + 1] = i end
+		end
+		table.sort(ranks, function(a, b) return MARKS[a].sort < MARKS[b].sort end)
+		local order = {}
+		for _, i in ipairs(ranks) do
+			order[#order + 1] = bagColor.short[MARKS[i].name] or MARKS[i].name
+		end
+		local sets = ns.EquipSetSectionKeys and ns.EquipSetSectionKeys() or { "Set" }
+		for _, key in ipairs(sets) do order[#order + 1] = key end
+		order[#order + 1] = "Soulbound"
+		order[#order + 1] = "Not soulbound"
+		order[#order + 1] = "Quest"
+		order[#order + 1] = "Start"
+		order[#order + 1] = "Sell"
+		order[#order + 1] = "Keys"
+		order[#order + 1] = "Empty"
+		order[#order + 1] = "Reagents"
+		return order
+	end
+
+	function bagColor.sectionTint(name)
+		for _, m in ipairs(MARKS) do
+			if (bagColor.short[m.name] or m.name) == name then return m.r, m.g, m.b end
+		end
+		if name == "Set" or name == "Multiple Sets" or (type(name) == "string" and name:sub(1, 6) == "equip:") then
+			if ns.EquipSetColor then return ns.EquipSetColor(name) end
+			return 0.15, 0.9, 0.2
+		end
+		if name == "Quest" then
+			local c = ns.BagQuestColors and ns.BagQuestColors.have
+			return c and c[1] or 1, c and c[2] or 0.35, c and c[3] or 0.6
+		end
+		if name == "Start" then
+			local c = ns.BagQuestColors and ns.BagQuestColors.light
+			return c and c[1] or 0.84, c and c[2] or 0.74, c and c[3] or 1
+		end
+		if name == "Sell" then
+			local c = ns.BagQuestColors and ns.BagQuestColors.discard
+			return c and c[1] or 0.2, c and c[2] or 0.9, c and c[3] or 0.95
+		end
+		if name == "Soulbound" then return 0.95, 0.82, 0.45 end
+		if name == "Not soulbound" then return 0.85, 0.85, 0.85 end
+		if name == "Reagents" then return 0.45, 0.78, 0.42 end
+		if name == "Keys" then return 0.75, 0.75, 0.75 end
+		if name == "Empty" then return 0.55, 0.55, 0.55 end
+		return 0.85, 0.85, 0.85
+	end
+
+	function bagColor.sectionLabel(name)
+		if type(name) == "string" and name:sub(1, 6) == "equip:" then return name:sub(7) end
+		return name
+	end
+
+	function bagColor.setTip(bag, slot)
+		local key = ns.BagSlotEquipGroup and ns.BagSlotEquipGroup(bag, slot)
+		local label = "Equipment set"
+		if key == "Multiple Sets" then
+			label = "Multiple Sets"
+		elseif type(key) == "string" and key:sub(1, 6) == "equip:" then
+			label = "Set: " .. key:sub(7)
+		end
+		local r, g, b = 0.15, 0.9, 0.2
+		if ns.EquipSetColor then r, g, b = ns.EquipSetColor(key or "Set") end
+		GameTooltip:AddLine(label .. ". The green border stays.", r, g, b)
+	end
+
+	function bagColor.slotKey(bag, slot) return bag .. ":" .. slot end
+
+	function bagColor.altHeld()
+		local down = IsAltKeyDown and IsAltKeyDown()
+		if ns.isSecret(down) then return false end
+		return down and true or false
+	end
+
+	function bagColor.innerForCols(cols)
+		return cols * (S + GAP) - GAP
+	end
+
+	function bagColor.maxCols()
+		local sw = UIParent:GetWidth()
+		if ns.isSecret(sw) or type(sw) ~= "number" then sw = 1280 end
+		local cols = math.floor((sw - PAD * 2 - 16 + GAP) / (S + GAP))
+		if cols < COLS then cols = COLS end
+		return cols
+	end
+end
 
 -- Junk you marked yourself, any quality: sorted under Junk and sold at
 -- vendors like grays. Marking something junk takes it out of Perma.
@@ -203,9 +376,81 @@ local ORDER = {
 local getInstant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
 local getSpell = (C_Item and C_Item.GetItemSpell) or GetItemSpell
 
+-- Crafting reagents, and anything the reagent bag will take. A color mark
+-- still moves the item out of this section.
+function bagColor.isReagent(info)
+	local id = info and info.itemID
+	if ns.isSecret(id) or type(id) ~= "number" then return false end
+	local classID = select(6, ns.safe(getInstant, id))
+	if classID == 5 then return true end
+	return canEnterReagentBag and canEnterReagentBag(id) == true
+end
+
 local function nameOf(info)
-	local link = info.hyperlink
-	return type(link) == "string" and link:match("%[(.-)%]") or ""
+	local link = info and info.hyperlink
+	-- A secret link cannot be matched. Restack reads every slot's name, and
+	-- that match used to stop the whole restack.
+	if ns.isSecret(link) or type(link) ~= "string" then return "" end
+	return link:match("%[(.-)%]") or ""
+end
+
+-- Bag order shows every empty bag slot as one tile, and every empty reagent
+-- slot as one tile. The number on the tile is how many of those slots are free.
+-- The tile is still a real empty slot, so a drop or a split has somewhere to land.
+function bagColor.collapseEmpties(groups)
+	local empty = groups.Empty
+	if empty and empty.list then
+		local kept, n = nil, 0
+		for _, e in ipairs(empty.list) do
+			if not e.filled then
+				n = n + 1
+				if not kept or (e.ordinary and not kept.ordinary) then kept = e end
+			end
+		end
+		if kept then
+			kept.emptyCount = n
+			empty.list = { kept }
+			empty.emptyCount = n
+		else
+			groups.Empty = nil
+		end
+	end
+	local reagents = groups.Reagents
+	if reagents and reagents.list then
+		local filled, kept, n = {}, nil, 0
+		for _, e in ipairs(reagents.list) do
+			if e.filled then
+				filled[#filled + 1] = e
+			else
+				n = n + 1
+				if not kept then kept = e end
+			end
+		end
+		if kept then
+			kept.emptyCount = n
+			kept.ordinary = false
+			filled[#filled + 1] = kept
+		end
+		reagents.list = filled
+		if #filled == 0 then groups.Reagents = nil end
+	end
+end
+
+-- Filled slots A to Z. Empty slots stay after them, in bag order.
+function bagColor.sortGroup(list)
+	table.sort(list, function(a, b)
+		if a.filled ~= b.filled then return a.filled end
+		local an = a.filled and nameOf(a.info):lower() or ""
+		local bn = b.filled and nameOf(b.info):lower() or ""
+		if an ~= bn then return an < bn end
+		local aid = a.filled and a.info.itemID or 0
+		local bid = b.filled and b.info.itemID or 0
+		if ns.isSecret(aid) then aid = 0 end
+		if ns.isSecret(bid) then bid = 0 end
+		if aid ~= bid then return aid < bid end
+		if a.bag ~= b.bag then return a.bag < b.bag end
+		return a.slot < b.slot
+	end)
 end
 
 local function categorize(info)
@@ -410,6 +655,18 @@ local function scan(bag, slot, info)
 	local req = (not ns.isSecret(reqLevel) and type(reqLevel) == "number") and reqLevel or nil
 	local cls = (not ns.isSecret(classID) and type(classID) == "number") and classID or nil
 	if req and req > 1 and (cls == 2 or (cls == 4 and loc ~= "")) then c.req = req end
+	-- Item level on the icon. Bag borders are the color mark, so the number
+	-- carries the item's quality color.
+	if cls == 2 or (cls == 4 and loc ~= "") then
+		local getLevel = (C_Item and C_Item.GetDetailedItemLevelInfo) or GetDetailedItemLevelInfo
+		local link = info.hyperlink
+		if getLevel and type(link) == "string" and not ns.isSecret(link) then
+			local lvl = ns.safe(getLevel, link)
+			if not ns.isSecret(lvl) and type(lvl) == "number" and lvl > 1 then c.ilvl = lvl end
+		end
+		local q = info.quality
+		if not ns.isSecret(q) and type(q) == "number" then c.quality = q end
+	end
 	if loc == "INVTYPE_BAG" and cls == 1 and not ns.isSecret(subclassID) and subclassID == 0 then
 		c.bagSize = ns.CarriedBagSize(data)
 	else
@@ -448,14 +705,14 @@ local function marks(b)
 	markFont(m.tag, 10)
 	m.tag:SetPoint("TOPRIGHT", -1, -2)
 	m.req = b:CreateFontString(nil, "OVERLAY")
-	markFont(m.req, 9)
+	markFont(m.req, 10)
 	m.req:SetPoint("TOPRIGHT", -1, -1)
 	m.req:SetJustifyH("RIGHT")
 	m.scrapNum = b:CreateFontString(nil, "OVERLAY")
 	markFont(m.scrapNum, 14)
 	m.scrapNum:SetPoint("TOPRIGHT", -2, -1)
 	m.scrapEdges = ns.newEdges(b, "OVERLAY", 7)
-	ns.placeEdges(m.scrapEdges, b, 0, 2)
+	ns.placeEdges(m.scrapEdges, b, 0, 1)
 	b.zMarks = m
 	return m
 end
@@ -468,6 +725,7 @@ local function setMarks(b, info)
 	local m = marks(b)
 	local icon = iconOf(b)
 	if not info then
+		b.zydeScrapColor = nil
 		for _, k in ipairs({ "arrow", "coin", "ah", "boe", "tag", "scrapNum", "req" }) do m[k]:Hide() end
 		for _, t in ipairs(m.scrapEdges) do t:Hide() end
 		if icon then icon:SetVertexColor(1, 1, 1) end
@@ -496,6 +754,7 @@ local function setMarks(b, info)
 		end
 	end
 	local col = rank and ns.Scrap.COLORS and ns.Scrap.COLORS[rank]
+	b.zydeScrapColor = col
 	for _, t in ipairs(m.scrapEdges) do
 		if col then t:SetColorTexture(col[1], col[2], col[3], 1) t:Show() else t:Hide() end
 	end
@@ -520,11 +779,20 @@ local function setMarks(b, info)
 	else
 		m.tag:Hide()
 	end
-	if c.req and not m.tag:IsShown() then
+	if c.ilvl and not m.tag:IsShown() then
 		local mine = UnitLevel("player")
-		local low = not ns.isSecret(mine) and type(mine) == "number" and mine < c.req
-		m.req:SetText(c.req)
-		if low then m.req:SetTextColor(1, 0.25, 0.2) else m.req:SetTextColor(1, 1, 1) end
+		local low = c.req and not ns.isSecret(mine) and type(mine) == "number" and mine < c.req
+		m.req:SetText(c.ilvl)
+		if low then
+			m.req:SetTextColor(1, 0.25, 0.2)
+		else
+			local qc = ITEM_QUALITY_COLORS and c.quality and ITEM_QUALITY_COLORS[c.quality]
+			if qc and type(qc.r) == "number" and not ns.isSecret(qc.r) then
+				m.req:SetTextColor(qc.r, qc.g, qc.b)
+			else
+				m.req:SetTextColor(1, 1, 1)
+			end
+		end
 		m.req:Show()
 	else
 		m.req:Hide()
@@ -890,6 +1158,19 @@ local function useLayer()
 	-- Do not put that driver back. While the bags stay open, the buttons stay
 	-- on their slots.
 	if UnregisterStateDriver then UnregisterStateDriver(layer, "visibility") end
+	-- The /use buttons sit on this frame, not on the bag window, so the
+	-- window stays unprotected and can still be shown in a fight. This frame
+	-- stays on the full-screen use layer. Parenting it to the 1x1 open button
+	-- puts the use buttons off their slots. It has its own secure handler so
+	-- it can show itself during a fight. It must not be a child of the bag window.
+	local bags = CreateFrame("Frame", "ZydeForeverBagUseHost", layer, "SecureHandlerBaseTemplate")
+	bags:SetAllPoints(UIParent)
+	bags:SetFrameStrata("DIALOG")
+	bags:EnableMouse(false)
+	if bags.SetMouseClickEnabled then bags:SetMouseClickEnabled(false) end
+	if bags.SetMouseMotionEnabled then bags:SetMouseMotionEnabled(false) end
+	bags:Hide()
+	layer.bags = bags
 	return layer
 end
 
@@ -1005,11 +1286,40 @@ function View:Button(i)
 		if ns.isSecret(info) or not info or ns.isSecret(info.itemID) or not info.itemID then return end
 		-- Bag order: Alt+right-click sets the importance border. It does not
 		-- put the item in Perma. Alt+left-click still does.
-		if mouse == "RightButton" and bagOrderOn() then cycleMark(info.itemID)
+		if mouse == "RightButton" and bagOrderOn() then
+			-- A set item stays green. Alt+right-click does not give it a color.
+			if not (ns.BagSlotInEquipSet and ns.BagSlotInEquipSet(parent:GetID(), b:GetID())) then
+				cycleMark(info.itemID)
+			end
 		else togglePerma(info.itemID) end
+		-- Bag order groups by color. While Alt is held, only the border changes.
+		-- The item moves to the new section when Alt is released.
 		for _, v in pairs(views) do
 			v.dirty = true
-			if v.win:IsShown() and not InCombatLockdown() then v:Layout() end
+			if v.win:IsShown() then
+				if bagOrderOn() and mouse == "RightButton" and bagColor.altHeld() then
+					v:Repaint()
+					if not v.colorReleaseWait then
+						v.colorReleaseWait = true
+						local view = v
+						local function waitRelease()
+							if bagColor.altHeld() then
+								C_Timer.After(0.05, waitRelease)
+								return
+							end
+							view.colorReleaseWait = nil
+							view.colorHold = nil
+							view.dirty = true
+							if view.win:IsShown() and not InCombatLockdown() then view:Layout() end
+						end
+						C_Timer.After(0.05, waitRelease)
+					end
+				elseif InCombatLockdown() then
+					v:Repaint()
+				else
+					v:Layout()
+				end
+			end
 		end
 	end)
 	alt:SetScript("OnEnter", function()
@@ -1022,7 +1332,11 @@ function View:Button(i)
 			local parentId = parent and parent.GetID and parent:GetID()
 			local info = parentId and C_Container.GetContainerItemInfo(parentId, b:GetID())
 			local id = info and info.itemID
-			addMarkTip(id)
+			if ns.BagSlotInEquipSet and ns.BagSlotInEquipSet(parentId, b:GetID()) then
+				bagColor.setTip(parentId, b:GetID())
+			else
+				addMarkTip(id)
+			end
 			GameTooltip:AddLine("Alt+left-click: " .. (b.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
 		else
 			GameTooltip:AddLine("Alt-click: " .. (b.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
@@ -1052,7 +1366,10 @@ function View:Button(i)
 	-- Left clicks pass through to this button, which still picks up and drops.
 	-- Parent is the use layer, not the bag window. A secure child of the bag
 	-- window protects that window, and then the addon cannot show it.
-	local use = CreateFrame("Button", nil, useLayer(), "SecureActionButtonTemplate, SecureHandlerBaseTemplate")
+	local useParent = useLayer()
+	if self.stackKey == "bags" and useParent.bags then useParent = useParent.bags end
+	local use = CreateFrame("Button", nil, useParent, "SecureActionButtonTemplate, SecureHandlerBaseTemplate")
+	b.keepUse = self.stackKey == "bags"
 	use:Hide()
 	use:SetSize(S, S)
 	-- The bag window is HIGH and toplevel, and its item buttons sit above that.
@@ -1090,14 +1407,18 @@ function View:Button(i)
 		if GameTooltip.SetBagItem then GameTooltip:SetBagItem(bag, slot) end
 		if bagOrderOn() then
 			local info = C_Container.GetContainerItemInfo(bag, slot)
-			addMarkTip(info and info.itemID)
+			if ns.BagSlotInEquipSet and ns.BagSlotInEquipSet(bag, slot) then
+				bagColor.setTip(bag, slot)
+			else
+				addMarkTip(info and info.itemID)
+			end
 		end
 		GameTooltip:AddLine("Alt-click: " .. (owner.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
 		local info = C_Container.GetContainerItemInfo(bag, slot)
 		if info and ns.IsMarkedJunk(info.itemID) then
-			GameTooltip:AddLine("Marked as junk: sold at vendors. Drag it onto the bar at the top of your bags to unmark it.", 1, 0.55, 0.3, true)
+			GameTooltip:AddLine("Marked as junk: sold at vendors. Drag it onto the junk bar at the top right, next to the color key, to unmark it.", 1, 0.55, 0.3, true)
 		else
-			GameTooltip:AddLine("Drag it onto the Junk bar at the top of your bags to sell it at vendors.", 0.6, 0.6, 0.6, true)
+			GameTooltip:AddLine("Drag it onto the junk bar at the top right, next to the color key, to sell it at vendors.", 0.6, 0.6, 0.6, true)
 		end
 		GameTooltip:Show()
 	end)
@@ -1130,87 +1451,43 @@ function View:Button(i)
 	-- The template's right-click calls UseContainerItem. From an addon button
 	-- that call is blocked in combat ("only available to the Blizzard UI").
 	-- Swallow it. The secure button above runs /use instead, which is allowed.
-	-- A quest starter does not take this click: UseContainerItem equips it.
-	-- That right-click is the game's bag button, from the secure button.
-	local origClick = b:GetScript("OnClick")
-	b.origClick = origClick
-	if origClick then
-		b:SetScript("OnClick", function(self, button, ...)
-			if button == "RightButton" then
-				-- The move cover is hidden while this button still says empty.
-				-- After a bank round trip the item is back in the slot and that
-				-- flag is stale, so the click lands here. Move it anyway.
-				if not InCombatLockdown() and bankVisit() and not (self.move and self.move:IsShown()) then
-					transferAtBank(self)
-					return
-				end
-				-- Out of combat only, and only on this slot. Never on the secure
-				-- button's PreClick: that taints the /use and combat clicks die.
-				if not InCombatLockdown() then
-					local bag = self.bagID
-					if type(bag) ~= "number" and self:GetParent() and self:GetParent().GetID then bag = self:GetParent():GetID() end
-					local slot = self:GetID()
-					if not ns.isSecret(bag) and not ns.isSecret(slot) and type(bag) == "number" and type(slot) == "number" then
-						local where = bag .. " " .. slot
-						local useBtn = self.use
-						local kind = useBtn and useBtn.GetAttribute and useBtn:GetAttribute("type2")
-						local used
-						if kind == "item" then used = useBtn:GetAttribute("item2")
-						elseif kind == "macro" then used = (useBtn:GetAttribute("macrotext2") or ""):match("^/use (.+)$") end
-						local now = GetTime()
-						local quiet = useBtn and useBtn.toldAt and type(now) == "number" and now - useBtn.toldAt < 0.5
-						local function nameAt(spot)
-							local b2, s2 = tostring(spot or ""):match("^(%-?%d+) (%d+)$")
-							local link = b2 and C_Container.GetContainerItemLink(tonumber(b2), tonumber(s2))
-							return (type(link) == "string" and not ns.isSecret(link)) and link or "nothing"
-						end
-						if not self:IsMouseOver() then
-							if useBtn and type(now) == "number" then useBtn.toldAt = now end
-							if not quiet then print("|cff33ff99Zyde|r: skipped that right-click - it landed on the button for " .. nameAt(where) .. ", not the slot under your mouse. Please tell the author.") end
-							return
-						elseif used and used ~= where then
-							if useBtn and type(now) == "number" then useBtn.toldAt = now end
-							if not quiet then print("|cff33ff99Zyde|r: that right-click was set for " .. nameAt(used) .. "; used " .. nameAt(where) .. " instead. Please tell the author.") end
-							-- A quest starter must not fall through to UseContainerItem here.
-							if not self.questStarter then return origClick(self, button, ...) end
-							return
-						end
-					end
-				end
-				if self.questUse and not InCombatLockdown() then
-					return origClick(self, button, ...)
-				end
-				-- (in a fight with no click button on this slot: the bags were opened
-				-- during the fight, and the game won't let one be put there now)
-				if InCombatLockdown() and not self.empty and not (self.use and self.use:IsShown())
-					and not ns.bagFightTold then
-					ns.bagFightTold = true
-					print("|cff66ccffZyde_Forever|r: bag items can only be used in a fight if the bags were open before it started - use your action bars or the ring for now")
-				end
-				return
-			end
-			local aimingNow = button == "LeftButton" and SpellCanTargetItem and SpellCanTargetItem()
-			if aimingNow and InCombatLockdown() then return end
-			-- Farm tracker. The pick list being open adds this item. Ctrl-click
-			-- stays the game's item preview.
-			-- No new file-level local: the handler lives in FarmTracker.lua.
-			if button == "LeftButton" and ns.FarmWatchClick and ns.FarmWatchClick(self) then return end
-			return origClick(self, button, ...)
-		end)
-	end
+	-- Leave the template click in place. Wrapping it taints the pickup, and
+	-- this client then blocks moving a bag item while you are in combat.
+	b.origClick = b:GetScript("OnClick")
+	b:RegisterForClicks("LeftButtonUp")
+	-- Farm tracker. While the pick list is open this cover takes the left
+	-- click, so the slot's own click stays untainted for a normal move.
+	local farm = CreateFrame("Button", nil, useLayer())
+	farm:SetSize(S, S)
+	farm:SetFrameStrata("DIALOG")
+	farm:RegisterForClicks("LeftButtonUp")
+	farm:Hide()
+	farm:SetScript("OnClick", function()
+		local ctrl = IsControlKeyDown()
+		if ns.isSecret(ctrl) then ctrl = false end
+		if ctrl then
+			if b.origClick then b.origClick(b, "LeftButton") end
+			return
+		end
+		if ns.FarmWatchClick then ns.FarmWatchClick(b) end
+	end)
+	b.farm = farm
 	b:HookScript("OnEnter", function(btn)
 		if btn.empty then
 			GameTooltip:SetOwner(btn, "ANCHOR_RIGHT")
-			if btn.realSlot then
-				GameTooltip:AddLine("Empty slot")
-				GameTooltip:AddLine("Drop an item here.", 1, 1, 1, true)
-			else
-				local n = tonumber(btn.emptyCount) or 0
+			local n = tonumber(btn.emptyCount) or 0
+			if n > 0 then
 				GameTooltip:AddLine(n == 1 and "Empty slot" or (n .. " empty slots"))
 				GameTooltip:AddLine("Drop an item here, or split a stack into it.", 1, 1, 1, true)
 				if not btn.emptyOrdinary then
 					GameTooltip:AddLine("Only what this bag holds can go here.", 0.8, 0.8, 0.8, true)
 				end
+			elseif btn.realSlot then
+				GameTooltip:AddLine("Empty slot")
+				GameTooltip:AddLine("Drop an item here.", 1, 1, 1, true)
+			else
+				GameTooltip:AddLine("Empty slot")
+				GameTooltip:AddLine("Drop an item here, or split a stack into it.", 1, 1, 1, true)
 			end
 			GameTooltip:Show()
 			return
@@ -1218,15 +1495,20 @@ function View:Button(i)
 		if GameTooltip:IsOwned(btn) then
 			if bagOrderOn() then
 				local parent = btn:GetParent()
-				local info = parent and parent.GetID and C_Container.GetContainerItemInfo(parent:GetID(), btn:GetID())
-				addMarkTip(info and info.itemID)
+				local bag = parent and parent.GetID and parent:GetID()
+				local info = bag and C_Container.GetContainerItemInfo(bag, btn:GetID())
+				if ns.BagSlotInEquipSet and ns.BagSlotInEquipSet(bag, btn:GetID()) then
+					bagColor.setTip(bag, btn:GetID())
+				else
+					addMarkTip(info and info.itemID)
+				end
 			end
 			GameTooltip:AddLine("Alt-click: " .. (btn.perma and "take out of Perma" or "keep in Perma"), 0.6, 0.8, 1)
 			local info = C_Container.GetContainerItemInfo(btn:GetParent():GetID(), btn:GetID())
 			if info and ns.IsMarkedJunk(info.itemID) then
-				GameTooltip:AddLine("Marked as junk: sold at vendors. Drag it onto the bar at the top of your bags to unmark it.", 1, 0.55, 0.3, true)
+				GameTooltip:AddLine("Marked as junk: sold at vendors. Drag it onto the junk bar at the top right, next to the color key, to unmark it.", 1, 0.55, 0.3, true)
 			else
-				GameTooltip:AddLine("Drag it onto the Junk bar at the top of your bags to sell it at vendors.", 0.6, 0.6, 0.6, true)
+				GameTooltip:AddLine("Drag it onto the junk bar at the top right, next to the color key, to sell it at vendors.", 0.6, 0.6, 0.6, true)
 			end
 			GameTooltip:Show()
 		end
@@ -1238,9 +1520,22 @@ end
 -- The cover sits on a slot only while Alt is held, and never while a cursor
 -- item is waiting to drop. The slot's own click is left alone.
 local function cursorHolding()
-	if not CursorHasItem then return false end
-	local ok, has = pcall(CursorHasItem)
-	return ok and not ns.isSecret(has) and has
+	if CursorHasItem then
+		local ok, has = pcall(CursorHasItem)
+		-- A secret answer cannot be tested. Right after a pickup this client
+		-- returns one, and treating that as an empty cursor made Restack
+		-- decide the item never moved.
+		if ok and ns.isSecret(has) then return true end
+		if ok and has then return true end
+	end
+	-- CursorHasItem can lag or come back secret right after a pickup. The
+	-- cursor kind is the fallback so Restack does not treat a held item as empty.
+	if GetCursorInfo then
+		local ok, kind = pcall(GetCursorInfo)
+		if ok and ns.isSecret(kind) then return true end
+		if ok and kind then return true end
+	end
+	return false
 end
 
 -- An empty attachment slot, or nil when this client has no such slot.
@@ -1313,7 +1608,27 @@ end
 local altWatch = CreateFrame("Frame")
 altWatch:RegisterEvent("MODIFIER_STATE_CHANGED")
 altWatch:SetScript("OnEvent", function(_, _, key)
-	if key == "LALT" or key == "RALT" then refreshAltCovers() end
+	if key ~= "LALT" and key ~= "RALT" then return end
+	refreshAltCovers()
+	if not bagOrderOn() then return end
+	if bagColor.altHeld() then
+		for _, v in pairs(views) do
+			if v.colorSlots then
+				local hold = {}
+				for slot, name in pairs(v.colorSlots) do hold[slot] = name end
+				v.colorHold = hold
+			end
+		end
+		return
+	end
+	if bagColor.altHeld() then return end
+	for _, v in pairs(views) do
+		v.colorHold = nil
+		if v.win and v.win:IsShown() then
+			v.dirty = true
+			if not InCombatLockdown() then v:Layout() end
+		end
+	end
 end)
 
 -- The game's own bag button for this slot. A secure click on it is a normal
@@ -1439,55 +1754,6 @@ function moveButton(bag, slot)
 end
 end
 
--- The use spell on a quest item. Using the necklace once it is worn opens the
--- quest. UseContainerItem never gets there when the item is also gear: that
--- call equips it. Casting this spell is that same use, from the bag.
-local function questUseSpell(bag, slot)
-	local info = C_Container.GetContainerItemInfo(bag, slot)
-	if type(info) ~= "table" then return nil end
-	local id = info.itemID
-	if ns.isSecret(id) or type(id) ~= "number" or not getSpell then return nil end
-	local spell = select(1, ns.safe(getSpell, id))
-	if (ns.isSecret(spell) or type(spell) ~= "string" or spell == "") and type(info.hyperlink) == "string" then
-		spell = select(1, ns.safe(getSpell, info.hyperlink))
-	end
-	if ns.isSecret(spell) or type(spell) ~= "string" or spell == "" or spell:find("[\n;]") then
-		if C_Item and C_Item.RequestLoadItemDataByID then pcall(C_Item.RequestLoadItemDataByID, id) end
-		return nil
-	end
-	return spell
-end
-
-local function itemEquippable(id)
-	if ns.isSecret(id) or type(id) ~= "number" then return nil end
-	local fn = (C_Item and C_Item.IsEquippableItem) or IsEquippableItem
-	if not fn then return nil end
-	local v = ns.safe(fn, id)
-	-- nil means the item is not loaded yet. 1 and true both mean it can be worn.
-	if v == nil or ns.isSecret(v) then return nil end
-	if v == false or v == 0 then return false end
-	return true
-end
-
--- The game's own bag button for this slot. Its right-click is UseContainerItem.
--- That opens a quest on an item that is not gear. On gear it equips instead.
-local function defaultBagButton(bag, slot)
-	moveStale = true
-	local g = moveButton(bag, slot)
-	if isFrame(g) and not g.zydeBag then
-		local gb, gs = buttonBagSlot(g)
-		if gb == bag and gs == slot then return g end
-	end
-	for i = 1, (NUM_CONTAINER_FRAMES or 13) do
-		local f = _G["ContainerFrame" .. i]
-		local fname = f and f.GetName and f:GetName()
-		if f and fname and f.GetID and plainID(f:GetID()) == bag then
-			local b = _G[fname .. "Item" .. slot]
-			if isFrame(b) and b.Click and not b.zydeBag then return b end
-		end
-	end
-end
-
 local function muteMouse(f)
 	if not f then return end
 	if f.EnableMouse then f:EnableMouse(false) end
@@ -1527,10 +1793,17 @@ local function placeUse(b, active)
 			elseif not cursorHolding() then b.empty = true end
 		end
 	end
+	local bagsWin = _G.ZydeForeverBags
+	local bagsClosed = b.keepUse and bagsWin and not bagsWin:IsShown()
 	if not active or b.empty or not b:IsShown() or not b:IsVisible() or cursorHolding() then
-		use:Hide()
-		b.questStarter = nil
+		-- Bags closed: leave the /use button shown on a slot that is still in
+		-- the layout. The host frame hides it. A secure open shows that host
+		-- during a fight. Show() on the button itself cannot run then.
+		if not (bagsClosed and not b.empty and not cursorHolding() and b:IsShown()) then
+			use:Hide()
+		end
 		if b.alt then b.alt:Hide() end
+		if b.farm then b.farm:Hide() end
 		if b.move then b.move:Hide() end
 		return
 	end
@@ -1581,6 +1854,18 @@ local function placeUse(b, active)
 			alt:Hide()
 		end
 	end
+	local farm = b.farm
+	if farm then
+		local picking = ns.FarmListOpen and ns.FarmListOpen()
+		if picking and not cursorHolding() and not b.empty then
+			farm:ClearAllPoints()
+			farm:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", left, top)
+			farm:SetFrameLevel(520)
+			farm:Show()
+		elseif farm:IsShown() then
+			farm:Hide()
+		end
+	end
 	-- Bank, mailbox, and auction house each take the right-click themselves.
 	-- The secure button would use or equip the item instead.
 	local aimingNow = SpellCanTargetItem and SpellCanTargetItem()
@@ -1615,59 +1900,19 @@ local function placeUse(b, active)
 			if gb == bag and gs == slot then game = g end
 		end
 	end
+	-- Quest items and quest starters use this same /use bag slot. That is
+	-- UseContainerItem, the call the game's own bags make, so a starter such
+	-- as Pendant of Myzrael opens its quest. Handing those clicks to the
+	-- game's hidden bag buttons did nothing.
 	local where = bag .. " " .. slot
-	-- The secure button over this slot (b.use) was the one equipping the
-	-- pendant. Its right-click is type2. For a normal item that is "item",
-	-- and the secure item action equips anything that can be worn before it
-	-- ever uses it. Pendant of Myzrael took that path: the use spell was not
-	-- what ran, and type2 stayed "item". A startsQuest item never keeps an
-	-- item action. Right-click goes to the game's own bag button, whose
-	-- right-click is UseContainerItem (the quest opens, the necklace stays
-	-- in the bag). No game button: the click does nothing, and it does not equip.
-	local wantQuest = not atVendor and not game and startsQuest(bag, slot)
-	if not wantQuest and not atVendor and not game then
-		-- Equippable quest items still equip if the "begins a quest" line was
-		-- not loaded yet. The container marks those, and the secure item
-		-- action must not get the click.
-		local q = questRecord(bag, slot)
-		local info = C_Container.GetContainerItemInfo(bag, slot)
+	-- /use only reads a bag and slot when both are plain digits. The keyring
+	-- is bag -1, so /use -1 3 never found the item. Name the item instead.
+	if bag < 0 then
+		local info = ns.safe(C_Container.GetContainerItemInfo, bag, slot)
 		local id = type(info) == "table" and info.itemID
-		if type(q) == "table" and q.isQuestItem and not q.isActive and itemEquippable(id) == true then
-			wantQuest = true
-		end
+		if not ns.isSecret(id) and type(id) == "number" then where = "item:" .. id end
 	end
-	if wantQuest then
-		-- A book such as A Mangled Journal is not gear. /use opens the quest.
-		-- The game-button path below is only for gear: /use would equip it,
-		-- and with the normal bags closed that button is hidden, so the click
-		-- did nothing. Unknown stays on the gear path until the item loads.
-		local info = C_Container.GetContainerItemInfo(bag, slot)
-		local id = type(info) == "table" and info.itemID
-		local worn = itemEquippable(id)
-		if worn == nil and type(id) == "number" and C_Item and C_Item.RequestLoadItemDataByID then
-			pcall(C_Item.RequestLoadItemDataByID, id)
-		end
-		if worn == false then wantQuest = false end
-	end
-	-- One path for a quest starter: click the game's own bag button.
-	-- Its right-click is UseContainerItem from Blizzard code, which starts
-	-- the quest. A secure type=item action calls EquipItemByName, so this
-	-- button never keeps an item action. The slot's own click is not a second
-	-- path (that equips the pendant).
-	local questClick = wantQuest and defaultBagButton(bag, slot) or nil
-	if wantQuest and b.SetAttribute then
-		-- The slot itself is a ContainerFrameItemButton. If it still has a
-		-- secure item action, a right-click that reaches it equips the gear.
-		b:SetAttribute("type", nil)
-		b:SetAttribute("*type", nil)
-		b:SetAttribute("type2", nil)
-		b:SetAttribute("*type2", nil)
-		b:SetAttribute("item", nil)
-		b:SetAttribute("*item", nil)
-		b:SetAttribute("item2", nil)
-		b:SetAttribute("*item2", nil)
-	end
-	local key = where .. (game and " game" or (atVendor and " vendor" or (questClick and " questclick" or (wantQuest and " quest" or " item"))))
+	local key = where .. (game and " game" or (atVendor and " vendor" or " item"))
 	if use.itemKey ~= key then
 		use.itemKey = key
 		use:SetAttribute("type", nil)
@@ -1701,36 +1946,6 @@ local function placeUse(b, active)
 			use:SetAttribute("*type2", "macro")
 			use:SetAttribute("macrotext2", "/use " .. where)
 			use:SetAttribute("*macrotext2", "/use " .. where)
-		elseif questClick then
-			use:SetAttribute("forward", nil)
-			use:SetAttribute("type", nil)
-			use:SetAttribute("*type", nil)
-			use:SetAttribute("type1", nil)
-			use:SetAttribute("*type1", nil)
-			use:SetAttribute("type2", "click")
-			use:SetAttribute("*type2", "click")
-			use:SetAttribute("item1", nil)
-			use:SetAttribute("*item1", nil)
-			use:SetAttribute("item2", nil)
-			use:SetAttribute("*item2", nil)
-			use:SetAttribute("spell2", nil)
-			use:SetAttribute("*spell2", nil)
-			use:SetAttribute("macrotext2", nil)
-			use:SetAttribute("*macrotext2", nil)
-			use:SetAttribute("clickbutton2", questClick)
-			use:SetAttribute("*clickbutton2", questClick)
-		elseif wantQuest then
-			use:SetAttribute("forward", nil)
-			use:SetAttribute("type", nil)
-			use:SetAttribute("*type", nil)
-			use:SetAttribute("type1", nil)
-			use:SetAttribute("*type1", nil)
-			use:SetAttribute("type2", nil)
-			use:SetAttribute("*type2", nil)
-			use:SetAttribute("item1", nil)
-			use:SetAttribute("*item1", nil)
-			use:SetAttribute("item2", nil)
-			use:SetAttribute("*item2", nil)
 		else
 			-- /use, not the "item" action. That action calls UseContainerItem,
 			-- which this client blocks in combat. A secure macro is allowed.
@@ -1745,7 +1960,6 @@ local function placeUse(b, active)
 	-- A spell waiting for an item (Feed Pet, a sharpening stone, a poison, Disenchant): the
 	-- left-click on the item has to be the secure button's too. Through the slot's own click
 	-- it's addon code, and the game forbids it ("was blocked calling UseContainerItem()").
-	-- A quest starter does not use this left click. Its one path is the right-click above.
 	local aiming = SpellCanTargetItem and SpellCanTargetItem() and true or false
 	local mode = (aiming and "aim:" or "norm:") .. where
 	if use.clickMode ~= mode then
@@ -1756,7 +1970,7 @@ local function placeUse(b, active)
 		use:SetAttribute("*clickbutton1", nil)
 		use:SetAttribute("spell1", nil)
 		use:SetAttribute("*spell1", nil)
-		if aiming and not wantQuest then
+		if aiming then
 			use:SetAttribute("type1", "item")
 			use:SetAttribute("*type1", "item")
 			use:RegisterForClicks("LeftButtonDown", "LeftButtonUp", "RightButtonDown", "RightButtonUp")
@@ -1768,14 +1982,17 @@ local function placeUse(b, active)
 			if use.SetPassThroughButtons then use:SetPassThroughButtons("LeftButton", "MiddleButton") end
 		end
 	end
-	-- A quest setup registers RightButtonUp only and stops passing Left through.
-	-- On a health pot that leaves the mouse-down to the slot, and the slot
-	-- swallows it, so the pot never runs. In a fight placeUse cannot fix that.
-	-- Re-assert the pot click whenever this slot is not a quest starter.
-	-- A quest starter never gets type2=item back: that action equips the pendant.
-	b.questUse = false
-	b.questStarter = wantQuest and true or false
-	if not wantQuest and not game and not atVendor and not aiming then
+	-- A bag goes in a bag slot through UseContainerItem. /use with a bag and
+	-- slot calls that. /equip and the item action call EquipItemByName, which
+	-- tries to wear the bag as gear. The game's own bag buttons sit in frames
+	-- this window parents to a hidden frame, so a secure click on one of those
+	-- buttons does nothing. /use does not need that button, including for a
+	-- bag sitting in the reagent bag. This addon's secure buttons act on the
+	-- press while ActionButtonUseKeyDown is on, so the button has to hear
+	-- RightButtonDown. RightButtonUp alone never runs the macro, and the slot
+	-- swallows that press, so a health pot never runs. The release does not
+	-- run the macro a second time. Pots stay on /use, and a vendor still sells.
+	if not game and not atVendor and not aiming then
 		local macro = "/use " .. where
 		if use:GetAttribute("type2") ~= "macro" or use:GetAttribute("macrotext2") ~= macro then
 			use:SetAttribute("forward", nil)
@@ -1792,36 +2009,54 @@ local function placeUse(b, active)
 			use:SetAttribute("macrotext2", macro)
 			use:SetAttribute("*macrotext2", macro)
 		end
-		if use.potClicks ~= true then
-			use.potClicks = true
+		-- Always put Down back. A bag slot used to register RightButtonUp only,
+		-- and a pooled button can keep that after the item in the slot changes.
+		use.potClicks = true
+		use:RegisterForClicks("RightButtonDown", "RightButtonUp")
+		if use.SetPassThroughButtons then use:SetPassThroughButtons("LeftButton", "MiddleButton") end
+	else
+		use.potClicks = nil
+		-- Vendor sell and bandage also act on the press. Leave
+		-- aiming alone: that mode already registered left and right, down and up.
+		if not aiming then
 			use:RegisterForClicks("RightButtonDown", "RightButtonUp")
 			if use.SetPassThroughButtons then use:SetPassThroughButtons("LeftButton", "MiddleButton") end
 		end
-	else
-		use.potClicks = nil
 	end
-	if wantQuest and not questClick then
-		-- No game button to hand the click to. Do not show a secure item
-		-- button, and do not call UseContainerItem from this slot: both equip.
-		if use:IsShown() then use:Hide() end
-		return
-	end
-	local lvl = (b:GetFrameLevel() or 1) + 20
-	if use:GetFrameLevel() ~= lvl then use:SetFrameLevel(lvl) end
+	-- Above the slot's quest, set, and auction paint. Those frames are on the
+	-- slot. This button is DIALOG, and it has to be the frame that gets the click.
+	use:SetFrameStrata("DIALOG")
+	if use:GetFrameLevel() ~= 400 then use:SetFrameLevel(400) end
+	if use.SetMouseMotionEnabled then use:SetMouseMotionEnabled(true) end
 	use:Show()
 end
 local function refreshUses()
 	if InCombatLockdown() then return end
-	ns.bagFightTold = nil -- (the "open the bags before a fight" note: once per fight)
-	local open = false
+	local host = useLayer()
+	local bagHost = host.bags
+	local bagsOpen, anyOpen = false, false
 	for _, v in pairs(views) do
-		if v.win and v.win:IsShown() then open = true break end
+		if v.win and v.win:IsShown() then
+			anyOpen = true
+			if v.stackKey == "bags" then bagsOpen = true end
+		end
 	end
-	if not open then
+	-- The bag host, not each button. Hidden while the bags are closed so the
+	-- buttons are off the screen, and still shown so a fight can reveal them.
+	if bagHost then
+		if bagsOpen then
+			if not bagHost:IsShown() then bagHost:Show() end
+		elseif bagHost:IsShown() then
+			bagHost:Hide()
+		end
+	end
+	if not anyOpen then
 		for _, v in pairs(views) do
 			for _, b in ipairs(v.pool) do
-				if b.use and b.use:IsShown() then b.use:Hide() end
 				if b.move and b.move:IsShown() then b.move:Hide() end
+				if b.alt and b.alt:IsShown() then b.alt:Hide() end
+				if b.farm and b.farm:IsShown() then b.farm:Hide() end
+				if b.use and b.use:IsShown() and not b.keepUse then b.use:Hide() end
 			end
 		end
 		if ns.PlaceBankBuy then ns.PlaceBankBuy() end
@@ -1840,6 +2075,7 @@ local function refreshUses()
 		end
 	end
 end
+ns.BagUsesRefresh = refreshUses
 altWatch:SetScript("OnUpdate", function()
 	refreshUses()
 	-- The split box can open without the cursor changing. Show the drop slot then too.
@@ -1890,15 +2126,32 @@ function View:Head(i)
 end
 
 local function paintImportance(b, itemID)
-	local n = bagOrderOn() and ns.BagMark(itemID)
-	local m = n and MARKS[n]
-	if not m then
+	local bag, slot = b.bagID, b.GetID and b:GetID()
+	if type(bag) ~= "number" and b.GetParent and b:GetParent() and b:GetParent().GetID then
+		bag = b:GetParent():GetID()
+	end
+	local inSet = ns.BagSlotInEquipSet and ns.BagSlotInEquipSet(bag, slot)
+	if not inSet and type(b.slots) == "table" and ns.BagSlotInEquipSet then
+		for _, s in ipairs(b.slots) do
+			if s and ns.BagSlotInEquipSet(s.bag, s.slot) then inSet = true break end
+		end
+	end
+	if inSet then
+		b.zydeImpColor = nil
 		if b.impEdge then for _, t in ipairs(b.impEdge) do t:Hide() end end
 		return
 	end
+	local n = bagOrderOn() and ns.BagMark(itemID)
+	local m = n and MARKS[n]
+	if not m then
+		b.zydeImpColor = nil
+		if b.impEdge then for _, t in ipairs(b.impEdge) do t:Hide() end end
+		return
+	end
+	b.zydeImpColor = m
 	if not b.impEdge then
 		b.impEdge = ns.newEdges(b, "OVERLAY", 6)
-		ns.placeEdges(b.impEdge, b, 0, 4)
+		ns.placeEdges(b.impEdge, b, 0, 2)
 	end
 	for _, t in ipairs(b.impEdge) do
 		t:SetColorTexture(m.r, m.g, m.b, 1)
@@ -1962,9 +2215,13 @@ function View:Paint(b)
 		if SetItemButtonQuality then pcall(SetItemButtonQuality, b, nil) end
 		if b.cd then b.cd:Hide() end
 		paintImportance(b, nil)
+		if ns.MarkBagEquipSet then ns.MarkBagEquipSet(b) end
+		if ns.MarkBagQuest then ns.MarkBagQuest(b) end
+		if ns.MarkBagAuctionDash then ns.MarkBagAuctionDash(b) end
 		if b.countText then
-			if b.realSlot or not b.emptyOrdinary then b.countText:SetTextColor(1, 1, 1)
-			else b.countText:SetTextColor(freeColor(b.emptyCount)) end
+			local n = tonumber(b.emptyCount) or 0
+			if n > 0 and b.emptyOrdinary then b.countText:SetTextColor(freeColor(n))
+			else b.countText:SetTextColor(1, 1, 1) end
 		end
 		b:SetAlpha(1)
 		return
@@ -1972,16 +2229,23 @@ function View:Paint(b)
 	if b.countText then b.countText:SetTextColor(1, 1, 1) end
 	SetItemButtonTexture(b, info.iconFileID)
 	-- A merged tile counts every stack of the item, read fresh (stacks change in a fight too).
-	local total = info.stackCount or 1
+	local total = info.stackCount
+	if ns.isSecret(total) or type(total) ~= "number" then total = 1 end
 	if b.slots and #b.slots > 1 then
 		total = 0
 		for _, s in ipairs(b.slots) do
 			local other = C_Container.GetContainerItemInfo(s.bag, s.slot)
-			if other and other.itemID == info.itemID then total = total + (other.stackCount or 1) end
+			local n = other and other.stackCount
+			if other and other.itemID == info.itemID and not ns.isSecret(other.itemID) then
+				if ns.isSecret(n) or type(n) ~= "number" then n = 1 end
+				total = total + n
+			end
 		end
 	end
 	SetItemButtonCount(b, total)
-	SetItemButtonDesaturated(b, info.isLocked)
+	local locked = info.isLocked
+	if ns.isSecret(locked) then locked = false end
+	SetItemButtonDesaturated(b, locked and true or false)
 	if SetItemButtonQuality then pcall(SetItemButtonQuality, b, info.quality, info.hyperlink) end
 	setNew(b, isNewItem(bag, slot), info.quality)
 	setBang(b, startsQuest(bag, slot))
@@ -2002,9 +2266,16 @@ function View:Paint(b)
 	end
 	b:SetAlpha(lit and 1 or 0.25)
 	paintImportance(b, info.itemID)
+	if ns.MarkBagEquipSet then ns.MarkBagEquipSet(b, bag, slot) end
+	if ns.MarkBagQuest then ns.MarkBagQuest(b, bag, slot) end
+	if ns.MarkBagAuctionDash then ns.MarkBagAuctionDash(b, bag, slot) end
 end
 
+local restacking = false
 function View:Repaint()
+	-- Restack moves one item at a time. Painting every slot between those
+	-- moves is what made bag-order Restack crawl. The finish path paints once.
+	if restacking then return end
 	for i = 1, self.used do self:Paint(self.pool[i]) end
 end
 
@@ -2038,10 +2309,98 @@ end
 function View:ContentTop()
 	local row = 0
 	if self.bagRowShown and self.bagRowShown() then row = (self.bagRowHeight or S) + 8 end
-	return 34 + row
+	return 34 + (self.headerExtra or 0) + row
 end
 
 local specialMoves
+function bagColor.setInner(view, inner)
+	view.innerW = inner
+	view.win:SetWidth(inner + PAD * 2)
+	view.win.content:SetWidth(inner)
+	if view.win.bagRow then view.win.bagRow:SetWidth(inner) end
+	if view.win.title then
+		view.win.title:SetWidth(math.max(80, inner - 105 - 6 - 24 - 40 - 26))
+	end
+	if view.win.Flow then view.win.Flow() end
+end
+
+-- Place color sections left to right, wrapping when the row is full.
+-- apply false only measures the height.
+function bagColor.placeSections(view, groups, inner, apply)
+	local colsMax = math.max(1, math.floor((inner + GAP) / (S + GAP)))
+	local used, headUsed, y = 0, 0, 0
+	local x, rowH = 0, 0
+	local slots = apply and {} or nil
+	local content = view.win.content
+	for _, name in ipairs(bagColor.sectionOrder()) do
+		local group = groups[name]
+		if group and #group.list > 0 then
+			local folded = collapsed()["bag:" .. name]
+			local cols = math.min(#group.list, colsMax)
+			local label = bagColor.sectionLabel(name)
+			local blockW = math.max(cols * (S + GAP) - GAP, 18 + #label * 7)
+			if blockW > inner then blockW = inner end
+			if x > 0 and x + blockW > inner then
+				y = y + rowH + 8
+				x, rowH = 0, 0
+			end
+			local blockH = HEAD_H
+			if not folded then
+				blockH = blockH + math.ceil(#group.list / cols) * (S + GAP) - GAP
+			end
+			if apply then
+				headUsed = headUsed + 1
+				local h = view:Head(headUsed)
+				h.section = "bag:" .. name
+				h:SetWidth(blockW)
+				local r, g, b = bagColor.sectionTint(name)
+				local shown = (name == "Empty" and group.emptyCount) or #group.list
+				h.text:SetText(label .. (folded and ("  |cff888888(" .. shown .. ")|r") or ""))
+				h.text:SetTextColor(r, g, b)
+				h.icon:SetTexture(folded and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
+				h:ClearAllPoints()
+				h:SetPoint("TOPLEFT", content, "TOPLEFT", x, -y)
+				h:Show()
+				if not folded then
+					for i, e in ipairs(group.list) do
+						used = used + 1
+						local btn = view:Button(used)
+						btn:SetParent(view:Holder(e.bag))
+						btn:SetFrameLevel((view.win:GetFrameLevel() or 1) + 4)
+						btn:SetID(e.slot)
+						btn.bagID = e.bag
+						btn.realSlot = true
+						btn.empty = not e.filled
+						if e.filled then
+							btn.emptyTex, btn.emptyCount, btn.emptyOrdinary = nil, nil, nil
+							btn.slots = { { bag = e.bag, slot = e.slot } }
+							btn.perma = ns.IsPerma(e.info.itemID)
+						else
+							btn.emptyTex, btn.emptyCount, btn.emptyOrdinary = e.tex, e.emptyCount or 0, e.ordinary
+							btn.slots = nil
+							btn.perma = false
+						end
+						local col, row = (i - 1) % cols, math.floor((i - 1) / cols)
+						btn:ClearAllPoints()
+						btn:SetPoint("TOPLEFT", content, "TOPLEFT", x + col * (S + GAP), -(y + HEAD_H + row * (S + GAP)))
+						btn:Show()
+						view:Paint(btn)
+						slots[bagColor.slotKey(e.bag, e.slot)] = name
+					end
+				else
+					for _, e in ipairs(group.list) do
+						slots[bagColor.slotKey(e.bag, e.slot)] = name
+					end
+				end
+			end
+			rowH = math.max(rowH, blockH)
+			x = x + blockW + GROUP_GAP
+		end
+	end
+	if rowH > 0 then y = y + rowH end
+	return y, used, headUsed, slots
+end
+
 function View:Layout()
 	if InCombatLockdown() then self.dirty = true return end
 	self.dirty = false
@@ -2056,8 +2415,8 @@ function View:Layout()
 		local n = (saved or 0) + specialMoves(self.bags())
 		local ordering = bagOrderOn() and (self.stackKey == "bags" or self.stackKey == "bank")
 		-- Sorted view: hide it when a click would free no slots.
-		-- Bag order does not sort by itself, so the button stays. A click
-		-- packs red, then blue, then yellow, then purple, then black, then category order.
+		-- Bag order groups the window by color on its own, so Restack stays
+		-- for joining stacks.
 		if n > 0 then rb:SetText("Restack +" .. n) rb:Show()
 		elseif ordering then rb:SetText("Restack") rb:Show()
 		else rb:Hide() end
@@ -2066,54 +2425,64 @@ function View:Layout()
 	local used, labelUsed, headUsed = 0, 0, 0
 	local y = 0
 	local content = self.win.content
-	-- Bag order: each bag's own slots, empties included, no sections and no
-	-- sort. A later layout reads the bags again, so a drag stays where it landed.
+	-- Bag order: the whole window is grouped by color. A mark moves the item
+	-- into that section when Alt is released. Empty bag slots collapse to one
+	-- tile with the free count, and empty reagent slots do the same in Reagents.
+	-- Sections sit side by side, and the window widens if the stack would be
+	-- taller than the screen.
 	local plain = bagOrderOn() and (self.stackKey == "bags" or self.stackKey == "bank")
 	if plain then
+		local groups = {}
+		local hold = bagColor.altHeld() and self.colorHold or nil
 		for _, bag in ipairs(self.bags()) do
 			local n = numSlots(bag)
 			if n > 0 then
 				local _, fam = C_Container.GetContainerNumFreeSlots(bag)
 				local ordinary = isOrdinaryBag(bag, tonumber(fam) or 0)
 				local tex = emptyTexture(bag, ordinary)
-				labelUsed = labelUsed + 1
-				local l = self:Label(labelUsed)
-				l:ClearAllPoints()
-				l:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
-				l:SetWidth(INNER_W)
-				l:SetText(self.stackKey == "bags" and bagCountLabel(bag) or bagCaption(bag))
-				l:Show()
 				for slot = 1, n do
-					used = used + 1
 					local info = C_Container.GetContainerItemInfo(bag, slot)
-					local filled = info and info.itemID and not ns.isSecret(info.itemID)
-					local b = self:Button(used)
-					b:SetParent(self:Holder(bag))
-					b:SetFrameLevel((self.win:GetFrameLevel() or 1) + 4)
-					b:SetID(slot)
-					b.bagID = bag
-					b.realSlot = true
-					b.empty = not filled
-					if filled then
-						b.emptyTex, b.emptyCount, b.emptyOrdinary = nil, nil, nil
-						b.slots = { { bag = bag, slot = slot } }
-						b.perma = ns.IsPerma(info.itemID)
-					else
-						b.emptyTex, b.emptyCount, b.emptyOrdinary = tex, 0, ordinary
-						b.slots = nil
-						b.perma = false
+					local name = bagColor.slotGroup(bag, slot, info)
+					if hold then
+						local kept = hold[bagColor.slotKey(bag, slot)]
+						if kept then name = kept end
 					end
-					local col, row = (slot - 1) % COLS, math.floor((slot - 1) / COLS)
-					b:ClearAllPoints()
-					b:SetPoint("TOPLEFT", content, "TOPLEFT", col * (S + GAP), -(y + LABEL_H + row * (S + GAP)))
-					b:Show()
-					self:Paint(b)
+					local group = groups[name]
+					if not group then
+						group = { name = name, list = {} }
+						groups[name] = group
+					end
+					local filled = info and not ns.isSecret(info) and info.itemID and not ns.isSecret(info.itemID)
+					group.list[#group.list + 1] = {
+						bag = bag, slot = slot, info = info, filled = filled,
+						tex = tex, ordinary = ordinary,
+					}
 				end
-				local rows = math.ceil(n / COLS)
-				y = y + LABEL_H + rows * (S + GAP) - GAP + 10
 			end
 		end
+		for _, group in pairs(groups) do bagColor.sortGroup(group.list) end
+		bagColor.collapseEmpties(groups)
+		local sh = UIParent:GetHeight()
+		if ns.isSecret(sh) or type(sh) ~= "number" then sh = 768 end
+		local chrome = self:ContentTop() + 2 + (self.win.foot or 34) + PAD
+		local maxH = math.max(120, sh - chrome - 16)
+		local cols = COLS
+		local maxCols = bagColor.maxCols()
+		local inner = bagColor.innerForCols(cols)
+		local height = bagColor.placeSections(self, groups, inner, false)
+		while height > maxH and cols < maxCols do
+			cols = cols + 1
+			inner = bagColor.innerForCols(cols)
+			height = bagColor.placeSections(self, groups, inner, false)
+		end
+		bagColor.setInner(self, inner)
+		local slots
+		y, used, headUsed, slots = bagColor.placeSections(self, groups, inner, true)
+		self.colorSlots = slots
 	else
+		bagColor.setInner(self, INNER_W)
+		self.colorSlots = nil
+		self.colorHold = nil
 	-- Categorized bags have no per-bag heading. A short line still names the
 	-- backpack and each equipped bag, with used/capacity beside it.
 	if self.stackKey == "bags" then
@@ -2144,11 +2513,13 @@ function View:Layout()
 		if #order > 0 then
 			headUsed = headUsed + 1
 			local h = self:Head(headUsed)
+			h:SetWidth(INNER_W)
 			h.section = sec
 			local folded = collapsed()[sec]
 			local n = 0
 			for _, g in ipairs(order) do n = n + #groups[g] end
 			h.text:SetText(sec .. (folded and ("  |cff888888(" .. n .. ")|r") or ""))
+			h.text:SetTextColor(1, 0.82, 0)
 			h.icon:SetTexture(folded and "Interface\\Buttons\\UI-PlusButton-Up" or "Interface\\Buttons\\UI-MinusButton-Up")
 			h:ClearAllPoints()
 			h:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
@@ -2205,9 +2576,9 @@ function View:Layout()
 	end
 	end
 	-- Bottom left, only while dragging or splitting: a New Item header and one
-	-- real free slot. Bag order already shows every empty slot, so it has no
-	-- pinned drop slot. Kept in the pool either way so a fight can show it
-	-- without laying the window out again.
+	-- real free slot. Bag order already shows one empty tile with the free
+	-- count, so it has no pinned drop slot. Kept in the pool either way so a
+	-- fight can show it without laying the window out again.
 	self.baseY = y
 	self.reserve = plain and nil or reserve
 	if reserve and not plain then
@@ -2308,12 +2679,14 @@ end
 function View:Changed()
 	self.dirty = true
 	if not self.win:IsShown() then return end
+	if restacking then return end
 	if InCombatLockdown() then self:Repaint() return end
 	if self.pending then return end
 	self.pending = true
 	-- (a short wait gathers a burst of bag, quest and item-info events into one re-sort)
 	C_Timer.After(0.2, function()
 		self.pending = false
+		if restacking then return end
 		if self.win:IsShown() and self.dirty and not InCombatLockdown() then self:Layout() end
 	end)
 end
@@ -2401,36 +2774,18 @@ local function newView(o)
 	win:EnableMouse(true)
 	win:SetMovable(true)
 	win:RegisterForDrag("LeftButton")
-	-- In a fight the use buttons over the slots can't be moved or hidden (the game
-	-- locks them). So the window stays put, and stays open until the fight ends:
-	-- closed, it left invisible buttons where the slots were, and a right-click
-	-- there (turning the camera) used that item.
+	-- The window stays put in a fight. The use buttons over the slots are
+	-- locked then, and moving the window would leave those clicks behind.
 	win:SetScript("OnDragStart", function(self) if not InCombatLockdown() then self:StartMoving() end end)
 	win:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() v:SavePos() end)
-	win:HookScript("OnHide", function(self)
-		if not InCombatLockdown() then return end
-		local live = false
-		for _, b in ipairs(v.pool) do
-			if b.use and b.use:IsShown() then live = true break end
-		end
-		if not live then return end
-		C_Timer.After(0, function() if InCombatLockdown() and not self:IsShown() then self:Show() end end)
-		if not v.afterFight then
-			v.afterFight = CreateFrame("Frame")
-			v.afterFight:SetScript("OnEvent", function(f)
-				f:UnregisterEvent("PLAYER_REGEN_ENABLED")
-				self:Hide()
-			end)
-		end
-		v.afterFight:RegisterEvent("PLAYER_REGEN_ENABLED")
-		if not ns.bagOpenTold then
-			ns.bagOpenTold = true
-			print(P .. "the bags close when the fight ends - their item buttons can't be taken away during it")
-		end
-	end)
-	win:HookScript("OnShow", function()
-		-- (opened again by hand: no close waiting for the fight's end)
-		if v.afterFight and not InCombatLockdown() then v.afterFight:UnregisterEvent("PLAYER_REGEN_ENABLED") end
+	win:HookScript("OnHide", function()
+		if v.stackKey ~= "bags" or InCombatLockdown() then return end
+		local host = useLayer()
+		-- A blocked hide here used to abort Escape's close, and the other
+		-- windows stayed open. The host is protected, so a refused hide
+		-- must not escape this script. In a fight the secure hide wrap
+		-- takes the host down, because this script cannot.
+		if host.bags and host.bags:IsShown() then pcall(host.bags.Hide, host.bags) end
 	end)
 	if win.SetBackdrop then
 		win:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
@@ -2696,8 +3051,10 @@ function specialMoves(bags)
 	return n
 end
 
--- Bag order Restack. Red, then blue, then yellow, then purple, then black, then the same category
--- order as the sorted bag view. Only an item the reagent bag will accept goes
+-- Bag order used to pack slots by color. The window now groups by color on
+-- its own, so Restack no longer rearranges those slots. This planner stays
+-- for a bank or bag pack if that path is turned back on.
+-- A set item is never given a color category. Only an item the reagent bag will accept goes
 -- there, and only while it has room. Everything else packs from the backpack
 -- forward, so empty slots are the last slots and a later bag can be empty.
 local function orderMove(bags, refused)
@@ -2707,10 +3064,13 @@ local function orderMove(bags, refused)
 	if HAS_REAGENT and numSlots(REAGENT_BAG) > 0 then reagentBag = REAGENT_BAG end
 	local function readItem(bag, slot)
 		local info = C_Container.GetContainerItemInfo(bag, slot)
-		if not info or ns.isSecret(info) or not info.itemID or ns.isSecret(info.itemID) then return nil end
+		if not info or ns.isSecret(info) then return nil end
+		local id = info.itemID
+		-- isSecret first: a secret item id cannot be tested with `not`.
+		if ns.isSecret(id) or id == nil then return nil end
 		local n = info.stackCount
 		if ns.isSecret(n) or type(n) ~= "number" then n = 1 end
-		if info.isLocked then return "locked" end
+		if not ns.isSecret(info.isLocked) and info.isLocked then return "locked" end
 		info.bag, info.slot = bag, slot
 		local q = info.quality
 		return {
@@ -2721,6 +3081,8 @@ local function orderMove(bags, refused)
 	end
 	local function sig(id, n) return id .. ":" .. n end
 	local normal, reagentSlots, items = {}, {}, {}
+	local cur, at = {}, {}
+	local function key(bag, slot) return bag .. ":" .. slot end
 	for _, bag in ipairs(bags) do
 		if not isKeyring(bag) then
 			local isReagent = reagentBag and bag == reagentBag
@@ -2730,31 +3092,85 @@ local function orderMove(bags, refused)
 					slots[#slots + 1] = { bag = bag, slot = slot }
 					local it = readItem(bag, slot)
 					if it == "locked" then return "locked" end
+					local s = it and sig(it.id, it.n) or false
+					cur[key(bag, slot)] = s
+					if s then
+						at[s] = at[s] or {}
+						at[s][#at[s] + 1] = { bag = bag, slot = slot }
+					end
 					if it then items[#items + 1] = it end
 				end
 			end
 		end
 	end
-	-- mark false is every item. A number is that mark. nil is unmarked, which
-	-- keeps the old category order. Pack order is each mark's sort field:
-	-- Important, Useful, Keep, Red, then unmarked.
+	-- mark false is every item. A number is that color mark. "set" is a green
+	-- equipment-set item, which is never a color. "have" and "light" are the
+	-- quest borders. "discard" is the teal sell mark or the scrap list. nil
+	-- is unmarked, which keeps the old category order. Color order is each
+	-- mark's sort field, skipping teal: red, blue, yellow, purple, then
+	-- green, then categories, then pink, light purple, teal last.
+	local function questKind(it)
+		if not ns.BagQuestKind then return nil end
+		return ns.BagQuestKind(it.bag, it.slot)
+	end
+	-- One pass per item. The old path asked the set, quest, mark, and scrap
+	-- checks again for every tier, and bag-order Restack has about ten tiers.
+	local function classify(it)
+		if it.tierReady then return end
+		it.tierReady = true
+		it.setItem = ns.BagSlotInEquipSet and ns.BagSlotInEquipSet(it.bag, it.slot) and true or false
+		it.mark = ns.BagMark(it.id)
+		local def = it.mark and MARKS[it.mark]
+		it.color = def and not def.sell and true or false
+		it.sell = def and def.sell and true or false
+		it.scrap = ((ns.Scrap and ns.Scrap.Rank and ns.Scrap.Rank(it.bag, it.slot)) or (ns.IsMarkedJunk and ns.IsMarkedJunk(it.id))) and true or false
+		it.quest = questKind(it)
+		if it.color or it.sell then it.quest = nil end
+	end
 	local function inTier(it, mark)
 		if mark == false then return true end
-		local m = ns.BagMark(it.id)
-		if mark == nil then return m == nil end
-		return m == mark
+		classify(it)
+		if mark == "set" then return it.setItem end
+		if it.setItem then return false end
+		if mark == "have" then return it.quest == "have" end
+		if mark == "light" then return it.quest == "light" end
+		if mark == "discard" then
+			return it.sell or (it.scrap and not it.color and it.quest ~= "have" and it.quest ~= "light")
+		end
+		if mark == nil then return it.mark == nil and not it.scrap and it.quest ~= "have" and it.quest ~= "light" end
+		if it.sell then return false end
+		return it.mark == mark
+	end
+	local function byName(a, b)
+		if a.q ~= b.q then return a.q > b.q end
+		if a.name ~= b.name then return a.name < b.name end
+		if a.id ~= b.id then return a.id < b.id end
+		return a.n > b.n
 	end
 	local function appendTier(ordered, mark)
+		if mark == "set" or mark == "discard" or mark == "have" or mark == "light" then
+			local list = {}
+			for _, it in ipairs(items) do
+				if inTier(it, mark) then list[#list + 1] = it end
+			end
+			table.sort(list, byName)
+			for _, it in ipairs(list) do ordered[#ordered + 1] = it end
+			return
+		end
 		local groups = {}
 		for _, sec in ipairs(SECTIONS) do groups[sec] = {} end
 		local any = false
 		for _, it in ipairs(items) do
 			if inTier(it, mark) then
 				any = true
-				local sec, group = categorize(it.info)
-				if sec == "Gear" and (group == "Weapons" or group == "Armor") then
-					local c = scan(it.bag, it.slot, it.info)
-					if c and c.upgrade ~= nil and not c.red then sec = "Upgrades" end
+				local sec, group = it.sec, it.group
+				if not sec then
+					sec, group = categorize(it.info)
+					if sec == "Gear" and (group == "Weapons" or group == "Armor") then
+						local c = scan(it.bag, it.slot, it.info)
+						if c and c.upgrade ~= nil and not c.red then sec = "Upgrades" end
+					end
+					it.sec, it.group = sec, group
 				end
 				groups[sec][group] = groups[sec][group] or {}
 				table.insert(groups[sec][group], it)
@@ -2763,12 +3179,7 @@ local function orderMove(bags, refused)
 		if not any then return end
 		for _, sec in ipairs(SECTIONS) do
 			for _, list in pairs(groups[sec]) do
-				table.sort(list, function(a, b)
-					if a.q ~= b.q then return a.q > b.q end
-					if a.name ~= b.name then return a.name < b.name end
-					if a.id ~= b.id then return a.id < b.id end
-					return a.n > b.n
-				end)
+				table.sort(list, byName)
 			end
 			for _, g in ipairs(groupOrder(sec, groups[sec])) do
 				for _, it in ipairs(groups[sec][g]) do ordered[#ordered + 1] = it end
@@ -2776,14 +3187,130 @@ local function orderMove(bags, refused)
 		end
 	end
 	local ordered = {}
-	if bagOrderOn() then
-		local ranks = {}
-		for i = 1, #MARKS do ranks[i] = i end
-		table.sort(ranks, function(a, b) return MARKS[a].sort < MARKS[b].sort end)
-		for _, mark in ipairs(ranks) do appendTier(ordered, mark) end
-		appendTier(ordered, nil)
-	else
+	if not bagOrderOn() then
 		appendTier(ordered, false)
+	end
+	-- Bag order groups by color and leaves each group in the order it already
+	-- has. The category sort below is only for the other bag view.
+	if bagOrderOn() then
+		local function groupOf(it)
+			classify(it)
+			if it.setItem then return "set" end
+			if it.sell or (it.scrap and not it.color and it.quest ~= "have" and it.quest ~= "light") then return "discard" end
+			if it.color then return "c" .. it.mark end
+			if it.quest == "have" then return "have" end
+			if it.quest == "light" then return "light" end
+			return "plain"
+		end
+		local ranks = {}
+		for i = 1, #MARKS do
+			if not MARKS[i].sell then ranks[#ranks + 1] = i end
+		end
+		table.sort(ranks, function(a, b) return MARKS[a].sort < MARKS[b].sort end)
+		local groupList = {}
+		for _, mark in ipairs(ranks) do groupList[#groupList + 1] = "c" .. mark end
+		groupList[#groupList + 1] = "set"
+		groupList[#groupList + 1] = "plain"
+		groupList[#groupList + 1] = "have"
+		groupList[#groupList + 1] = "light"
+		groupList[#groupList + 1] = "discard"
+		local byKey = {}
+		for _, it in ipairs(items) do byKey[key(it.bag, it.slot)] = it end
+		local stay, pull, room = {}, {}, 0
+		for _, slot in ipairs(reagentSlots) do
+			local it = byKey[key(slot.bag, slot.slot)]
+			if it and canEnterReagentBag(it.id) == true and not refused[it.id] then
+				stay[key(slot.bag, slot.slot)] = true
+			else
+				room = room + 1
+			end
+		end
+		for _, slot in ipairs(normal) do
+			local it = byKey[key(slot.bag, slot.slot)]
+			if room > 0 and it and canEnterReagentBag(it.id) == true and not refused[it.id] then
+				pull[key(slot.bag, slot.slot)] = true
+				room = room - 1
+			end
+		end
+		local counts = {}
+		local function countItem(it, fromReagent)
+			if not it then return end
+			if not fromReagent and pull[key(it.bag, it.slot)] then return end
+			if fromReagent and stay[key(it.bag, it.slot)] then return end
+			local g = groupOf(it)
+			counts[g] = (counts[g] or 0) + 1
+		end
+		for _, slot in ipairs(normal) do countItem(byKey[key(slot.bag, slot.slot)], false) end
+		for _, slot in ipairs(reagentSlots) do countItem(byKey[key(slot.bag, slot.slot)], true) end
+		local target, current = {}, {}
+		local need = 0
+		for _, slot in ipairs(normal) do
+			if pull[key(slot.bag, slot.slot)] then need = need + 1 end
+		end
+		for _, slot in ipairs(reagentSlots) do
+			local k = key(slot.bag, slot.slot)
+			if stay[k] then
+				target[k] = "reagent"
+			elseif need > 0 then
+				target[k] = "reagent"
+				need = need - 1
+			else
+				target[k] = "empty"
+			end
+			local it = byKey[k]
+			if stay[k] then current[k] = "reagent"
+			elseif not it then current[k] = "empty"
+			else current[k] = "bad" end
+		end
+		local atSlot = 1
+		for _, g in ipairs(groupList) do
+			for _ = 1, counts[g] or 0 do
+				local slot = normal[atSlot]
+				if slot then target[key(slot.bag, slot.slot)] = g end
+				atSlot = atSlot + 1
+			end
+		end
+		while atSlot <= #normal do
+			local slot = normal[atSlot]
+			target[key(slot.bag, slot.slot)] = "empty"
+			atSlot = atSlot + 1
+		end
+		for _, slot in ipairs(normal) do
+			local k = key(slot.bag, slot.slot)
+			local it = byKey[k]
+			if not it then current[k] = "empty"
+			elseif pull[k] then current[k] = "reagent"
+			else current[k] = groupOf(it) end
+		end
+		local slots = {}
+		for _, slot in ipairs(reagentSlots) do slots[#slots + 1] = slot end
+		for _, slot in ipairs(normal) do slots[#slots + 1] = slot end
+		local moves = {}
+		local guard = 0
+		while guard < 400 do
+			guard = guard + 1
+			local picked
+			for _, slot in ipairs(slots) do
+				local k = key(slot.bag, slot.slot)
+				if current[k] ~= target[k] then
+					local wanted = target[k]
+					for _, other in ipairs(slots) do
+						local ok = key(other.bag, other.slot)
+						if ok ~= k and current[ok] == wanted and current[ok] ~= target[ok] then
+							picked = { slot.bag, slot.slot, other.bag, other.slot }
+							break
+						end
+					end
+				end
+				if picked then break end
+			end
+			if not picked then break end
+			local ak, bk = key(picked[1], picked[2]), key(picked[3], picked[4])
+			moves[#moves + 1] = { picked[1], picked[2], picked[3], picked[4], cur[ak], cur[bk] }
+			cur[ak], cur[bk] = cur[bk], cur[ak]
+			current[ak], current[bk] = current[bk], current[ak]
+		end
+		return moves
 	end
 	local reagentItems, normalItems, room = {}, {}, #reagentSlots
 	for _, it in ipairs(ordered) do
@@ -2803,78 +3330,159 @@ local function orderMove(bags, refused)
 	end
 	add(reagentSlots, reagentItems)
 	add(normal, normalItems)
-	local cur, at = {}, {}
-	local function key(bag, slot) return bag .. ":" .. slot end
-	for _, d in ipairs(dests) do
-		local it = readItem(d.bag, d.slot)
-		if it == "locked" then return "locked" end
-		local s = it and sig(it.id, it.n) or false
-		cur[key(d.bag, d.slot)] = s
-		if s then
-			at[s] = at[s] or {}
-			at[s][#at[s] + 1] = { bag = d.bag, slot = d.slot }
-		end
-	end
-	local satisfied = {}
-	for _, d in ipairs(dests) do
-		local k = key(d.bag, d.slot)
-		if cur[k] == d.sig then satisfied[k] = true end
-	end
-	for _, d in ipairs(dests) do
-		local k = key(d.bag, d.slot)
-		if not satisfied[k] then
-			if not d.sig then
-				local here = cur[k]
-				if here then
-					for _, other in ipairs(dests) do
-						local ok = key(other.bag, other.slot)
-						if other.sig == here and not satisfied[ok] then
-							return { d.bag, d.slot, other.bag, other.slot }
+	-- Plan every swap from this one reading. The client still moves one
+	-- item at a time, because a slot stays locked until that move finishes.
+	local function nextSwap(satisfied)
+		for _, d in ipairs(dests) do
+			local k = key(d.bag, d.slot)
+			if not satisfied[k] then
+				if not d.sig then
+					local here = cur[k]
+					if here then
+						for _, other in ipairs(dests) do
+							local ok = key(other.bag, other.slot)
+							if other.sig == here and not satisfied[ok] then
+								return { d.bag, d.slot, other.bag, other.slot }
+							end
 						end
 					end
-				end
-			else
-				local list = at[d.sig]
-				if list then
-					for _, src in ipairs(list) do
-						local sk = key(src.bag, src.slot)
-						if sk ~= k and not satisfied[sk] then
-							return { src.bag, src.slot, d.bag, d.slot }
+				else
+					local list = at[d.sig]
+					if list then
+						for _, src in ipairs(list) do
+							local sk = key(src.bag, src.slot)
+							if sk ~= k and not satisfied[sk] then
+								return { src.bag, src.slot, d.bag, d.slot }
+							end
 						end
 					end
 				end
 			end
 		end
 	end
+	local function markSatisfied()
+		local satisfied = {}
+		for _, d in ipairs(dests) do
+			local k = key(d.bag, d.slot)
+			if cur[k] == d.sig then satisfied[k] = true end
+		end
+		return satisfied
+	end
+	local function forget(sig, bag, slot)
+		if not sig then return end
+		local list = at[sig]
+		if not list then return end
+		for i = #list, 1, -1 do
+			if list[i].bag == bag and list[i].slot == slot then table.remove(list, i) end
+		end
+	end
+	local function remember(sig, bag, slot)
+		if not sig then return end
+		at[sig] = at[sig] or {}
+		at[sig][#at[sig] + 1] = { bag = bag, slot = slot }
+	end
+	local moves = {}
+	local guard = 0
+	while guard < 400 do
+		guard = guard + 1
+		local satisfied = markSatisfied()
+		local m = nextSwap(satisfied)
+		if not m then break end
+		local ak, bk = key(m[1], m[2]), key(m[3], m[4])
+		local sa, sb = cur[ak], cur[bk]
+		moves[#moves + 1] = { m[1], m[2], m[3], m[4], sa, sb }
+		forget(sa, m[1], m[2])
+		forget(sb, m[3], m[4])
+		cur[ak], cur[bk] = sb, sa
+		remember(sb, m[1], m[2])
+		remember(sa, m[3], m[4])
+	end
+	return moves
 end
 
-local restacking = false
 local function restack(bags)
-	if restacking then return end
-	if InCombatLockdown() then print(P .. "can't restack during a fight") return end
-	if GetCursorInfo() then print(P .. "put down what's on the cursor first") return end
+	if restacking then print(P .. "restack is already running") return end
+	if GetCursorInfo then
+		local ok, kind = pcall(GetCursorInfo)
+		-- A secret cursor kind cannot be tested. Treat it as holding.
+		if not ok or ns.isSecret(kind) or kind then
+			print(P .. "put down what's on the cursor first")
+			return
+		end
+	end
+	local bankRestack = false
+	for _, bag in ipairs(bags) do
+		if isBankBag(bag) then bankRestack = true break end
+	end
+	-- Moving bag items while the bank, auction house, trade, or mail is open
+	-- fights those windows. The bank's own Restack still runs at the banker.
+	if not bankRestack and bagsHeld() then
+		print(P .. "can't restack while the bank, auction house, trade, or mail is open")
+		return
+	end
+	if bankRestack and (auctionHouseOpen() or tradeOpen() or mailOpen()) then
+		print(P .. "can't restack while the auction house, trade, or mail is open")
+		return
+	end
 	restacking = true
 	local moves, tries, lastKey = 0, 0, nil
 	local refused = {}
+	local plan, planAt = nil, 1
+	local settleWaits, pickupFails = 0, 0
+	local function bagsLocked()
+		for _, bag in ipairs(bags) do
+			if not isKeyring(bag) then
+				for slot = 1, numSlots(bag) do
+					local info = C_Container.GetContainerItemInfo(bag, slot)
+					if info and not ns.isSecret(info.isLocked) and info.isLocked then return true end
+				end
+			end
+		end
+		return false
+	end
+	local lockWaits = 0
 	local function finish(msg)
+		-- Layout reads the bags. Painting while the last swap is still locked
+		-- shows the old slots, and nothing asks again after they unlock.
+		if bagsLocked() and lockWaits < 40 then
+			lockWaits = lockWaits + 1
+			C_Timer.After(0.05, function() finish(msg) end)
+			return
+		end
 		restacking = false
+		for _, v in pairs(views) do
+			v.dirty = true
+			if v.win and v.win:IsShown() then
+				-- The use buttons cannot move or change slots during a fight.
+				-- Repaint shows the packed slots now. The sections regroup
+				-- when the fight ends.
+				local ok, err = pcall(function()
+					if InCombatLockdown() then v:Repaint() else v:Layout() end
+				end)
+				if not ok then print(P .. tostring(err)) end
+			end
+		end
+		if cursorHolding() then print(P .. "put down what's on the cursor") end
 		print(P .. msg)
 	end
-	local function step()
-		tries = tries + 1
-		if tries > 400 then finish("restack stopped (took too long)") return end
-		if InCombatLockdown() then finish("restack stopped for the fight") return end
-		local fam = bagFamilies(bags)
-		-- Bags pack into category order only in bag order, and only when the
-		-- backpack is in the list. The bank has no backpack, so that check
-		-- skipped it. The bank packs the same way on every Restack.
-		local packing = false
-		for _, bag in ipairs(bags) do
-			if isBankBag(bag) then packing = true break end
+	local step
+	local function stepBody()
+		if cursorHolding() then
+			tries = tries + 1
+			if tries > 400 then finish("restack stopped (took too long)") return end
+			C_Timer.After(0.05, step)
+			return
 		end
-		if not packing and bagOrderOn() then
+		if not bankRestack and bagsHeld() then finish("restack stopped") return end
+		if bankRestack and (auctionHouseOpen() or tradeOpen() or mailOpen()) then finish("restack stopped") return end
+		local fam = bagFamilies(bags)
+		-- Bag order groups the window by color without moving slots. Restack
+		-- only joins stacks and fills special bags. With bag order off, the
+		-- bank still packs on Restack the way it did before.
+		local packing = false
+		if not bagOrderOn() then
 			for _, bag in ipairs(bags) do
-				if bag == 0 then packing = true break end
+				if isBankBag(bag) then packing = true break end
 			end
 		end
 		local function rank(bag, kind, id)
@@ -2884,33 +3492,113 @@ local function restack(bags)
 			if (fam[bag] or 0) == 0 then return 1 end
 			return 0
 		end
+		local function slotSig(bag, slot)
+			local info = C_Container.GetContainerItemInfo(bag, slot)
+			if not info or ns.isSecret(info) then return false end
+			local id = info.itemID
+			if ns.isSecret(id) or id == nil then return false end
+			if not ns.isSecret(info.isLocked) and info.isLocked then return "locked" end
+			local n = info.stackCount
+			if ns.isSecret(n) or type(n) ~= "number" then n = 1 end
+			return id .. ":" .. n
+		end
+		local function retryMove()
+			pickupFails = pickupFails + 1
+			if pickupFails > 12 then finish("restack stopped (that item can't move)") return end
+			if plan then
+				planAt = planAt - 1
+				lastKey = nil
+			end
+			C_Timer.After(0.05, step)
+		end
 		local function move(srcBag, srcSlot, dstBag, dstSlot)
+			local beforeA, beforeB = slotSig(srcBag, srcSlot), slotSig(dstBag, dstSlot)
 			ClearCursor()
 			C_Container.PickupContainerItem(srcBag, srcSlot)
-			C_Container.PickupContainerItem(dstBag, dstSlot)
-			if GetCursorInfo() then ClearCursor() end
-			moves = moves + 1
-			C_Timer.After(0.2, step)
+			-- CursorHasItem can lag right after a pickup. Checking once and
+			-- calling that a refusal is why Restack stopped without moving.
+			local function afterPickup(left)
+				if not cursorHolding() then
+					if left > 0 then
+						C_Timer.After(0.05, function() afterPickup(left - 1) end)
+						return
+					end
+					retryMove()
+					return
+				end
+				pickupFails = 0
+				C_Container.PickupContainerItem(dstBag, dstSlot)
+				-- Swapping two filled slots leaves the other item on the cursor.
+				-- That item has to go into the source slot. ClearCursor puts both
+				-- items back, which is why Restack counted moves and the bags stayed.
+				local function placeHeld(left)
+					if cursorHolding() then
+						C_Container.PickupContainerItem(srcBag, srcSlot)
+					end
+					if cursorHolding() and left > 0 then
+						C_Timer.After(0.05, function() placeHeld(left - 1) end)
+						return
+					end
+					if cursorHolding() then
+						finish("restack stopped (that item can't move)")
+						return
+					end
+					-- The slots still show the old items for a moment after the
+					-- drop. Reading them immediately looked like the swap failed.
+					local function settle(waitLeft)
+						local a, b = slotSig(srcBag, srcSlot), slotSig(dstBag, dstSlot)
+						local locked = a == "locked" or b == "locked"
+						local unchanged = a == beforeA and b == beforeB
+						-- Two slots that already hold the same item and count
+						-- still look unchanged after a real swap.
+						if beforeA == beforeB then unchanged = false end
+						if (locked or unchanged) and waitLeft > 0 then
+							C_Timer.After(0.05, function() settle(waitLeft - 1) end)
+							return
+						end
+						if unchanged then
+							retryMove()
+							return
+						end
+						moves = moves + 1
+						C_Timer.After(0.05, step)
+					end
+					settle(16)
+				end
+				C_Timer.After(0.05, function() placeHeld(8) end)
+			end
+			afterPickup(8)
 		end
 		local byID, locked = {}, false
 		for _, bag in ipairs(bags) do
 			if not isKeyring(bag) then
 				for slot = 1, numSlots(bag) do
 					local info = C_Container.GetContainerItemInfo(bag, slot)
-					if info and info.itemID and not ns.isSecret(info.itemID) then
-						if info.isLocked then locked = true end
-						local max = stackSize(info.itemID)
-						local n = info.stackCount or 1
+					local id = info and info.itemID
+					if info and not ns.isSecret(info) and not ns.isSecret(id) and id then
+						if not ns.isSecret(info.isLocked) and info.isLocked then locked = true end
+						local max = stackSize(id)
+						local n = info.stackCount
+						if ns.isSecret(n) or type(n) ~= "number" then n = 1 end
 						if max and max > 1 and n < max then
-							byID[info.itemID] = byID[info.itemID] or {}
-							table.insert(byID[info.itemID], { bag = bag, slot = slot, n = n })
+							byID[id] = byID[id] or {}
+							table.insert(byID[id], { bag = bag, slot = slot, n = n })
 						end
 					end
 				end
 			end
 		end
-		-- The last move is still settling: wait for it.
-		if locked then C_Timer.After(0.15, step) return end
+		-- The last move is still settling: wait for it. Lock waits do not
+		-- count toward the move cap.
+		if locked then
+			settleWaits = settleWaits + 1
+			if settleWaits > 40 then finish("restack stopped (bags stayed locked)") return end
+			C_Timer.After(0.05, step)
+			return
+		end
+		settleWaits = 0
+		tries = tries + 1
+		if tries > 400 then finish("restack stopped (took too long)") return end
 		for id, list in pairs(byID) do
 			if #list > 1 then
 				local kind = itemFamily(id) or 0
@@ -2928,17 +3616,45 @@ local function restack(bags)
 		end
 		local pack = packing
 		if pack then
-			local m = orderMove(bags, refused)
-			if m == "locked" then C_Timer.After(0.15, step) return end
+			if not plan then
+				plan = orderMove(bags, refused)
+				planAt = 1
+				if plan == "locked" then
+					plan = nil
+					settleWaits = settleWaits + 1
+					if settleWaits > 40 then finish("restack stopped (bags stayed locked)") return end
+					C_Timer.After(0.05, step)
+					return
+				end
+			end
+			local m = plan and plan[planAt]
 			if m then
+				local sa, sb = slotSig(m[1], m[2]), slotSig(m[3], m[4])
+				if sa == "locked" or sb == "locked" then
+					settleWaits = settleWaits + 1
+					if settleWaits > 40 then finish("restack stopped (bags stayed locked)") return end
+					C_Timer.After(0.05, step)
+					return
+				end
+				-- The bags no longer match the plan. Read them again and plan once more.
+				if sa ~= m[5] or sb ~= m[6] then
+					plan = nil
+					C_Timer.After(0, step)
+					return
+				end
 				local k = m[1] .. ":" .. m[2] .. ">" .. m[3] .. ":" .. m[4]
 				if k == lastKey then
 					-- The reagent bag refused it. Leave that item out and keep packing.
-					if HAS_REAGENT and m[3] == REAGENT_BAG then
+					if HAS_REAGENT and (m[1] == REAGENT_BAG or m[3] == REAGENT_BAG) then
 						local info = C_Container.GetContainerItemInfo(m[1], m[2])
 						local id = info and info.itemID
+						if ns.isSecret(id) or id == nil then
+							info = C_Container.GetContainerItemInfo(m[3], m[4])
+							id = info and info.itemID
+						end
 						if id and not ns.isSecret(id) then refused[id] = true end
 						lastKey = nil
+						plan = nil
 						C_Timer.After(0.05, step)
 						return
 					end
@@ -2946,6 +3662,7 @@ local function restack(bags)
 					return
 				end
 				lastKey = k
+				planAt = planAt + 1
 				move(m[1], m[2], m[3], m[4])
 				return
 			end
@@ -2955,7 +3672,7 @@ local function restack(bags)
 				for slot = 1, numSlots(bag) do
 					local info = C_Container.GetContainerItemInfo(bag, slot)
 					local id = info and info.itemID
-					if id and not ns.isSecret(id) and not info.isLocked then
+					if info and not ns.isSecret(info) and not ns.isSecret(id) and id and (ns.isSecret(info.isLocked) or not info.isLocked) then
 						local kind = itemFamily(id)
 						if kind and kind ~= 0 and not fitsSpecial(kind, fam[bag]) then
 							for _, dst in ipairs(bags) do
@@ -2973,12 +3690,28 @@ local function restack(bags)
 		end
 		finish(moves > 0 and ("restacked (" .. moves .. " moves)") or "nothing to restack")
 	end
+	step = function()
+		local ok, err = pcall(stepBody)
+		if not ok then
+			restacking = false
+			print(P .. "restack stopped")
+			if err then print(P .. tostring(err)) end
+			for _, v in pairs(views) do
+				v.dirty = true
+				if v.win and v.win:IsShown() then
+					pcall(function()
+						if InCombatLockdown() then v:Repaint() else v:Layout() end
+					end)
+				end
+			end
+		end
+	end
 	step()
 end
 
 ---------------------------------------------------------------------------
 -- Sell junk: grey items that sell, never Perma. By itself when a vendor
--- opens (feature "sellJunk"), or with the Sell junk button. A black bag-order
+-- opens (feature "sellJunk"), or with the Sell junk button. A teal bag-order
 -- mark sells on its own the next time a vendor opens, feature or not.
 ---------------------------------------------------------------------------
 local selling = false
@@ -2992,6 +3725,7 @@ local function sellJunk(quiet, grays)
 			local id = info and info.itemID
 			local mark = id and ns.BagMark(id)
 			local sellMark = mark and MARKS[mark] and MARKS[mark].sell
+			if sellMark and ns.BagSlotInEquipSet and ns.BagSlotInEquipSet(bag, slot) then sellMark = false end
 			local junk = false
 			if grays and id then
 				local q = info.quality
@@ -3158,9 +3892,21 @@ local function bagSlot(v, bag, x)
 		if CursorHasItem() then
 			-- Dropping a non-reagent on the reagent bag is the error. Leave it
 			-- on the cursor instead of asking the bag to take it.
+			-- PutItemInBag on this inventory slot equips a bag. A reagent bag
+			-- is a bag, not a crafting reagent, so the reagent-only check
+			-- must not refuse the bag itself. Items going inside stay refused.
 			if HAS_REAGENT and self.bag == REAGENT_BAG and GetCursorInfo then
 				local ok, kind, id = pcall(GetCursorInfo)
-				if ok and not ns.isSecret(kind) and kind == "item" and type(id) == "number" and not ns.isSecret(id) and canEnterReagentBag(id) == false then return end
+				if ok and not ns.isSecret(kind) and kind == "item" and type(id) == "number" and not ns.isSecret(id) and canEnterReagentBag(id) == false then
+					local bagItem = false
+					if getInstant then
+						local _, _, _, equipLoc, _, classID = ns.safe(getInstant, id)
+						if not ns.isSecret(classID) and not ns.isSecret(equipLoc) then
+							bagItem = classID == 1 or classID == 11 or equipLoc == "INVTYPE_BAG"
+						end
+					end
+					if not bagItem then return end
+				end
 			end
 			PutItemInBag(slot)
 		else
@@ -3224,8 +3970,47 @@ local function buildBags()
 	})
 	local win = v.win
 	win.bagRow = CreateFrame("Frame", nil, win)
-	win.bagRow:SetPoint("TOPLEFT", PAD, -32)
+	win.bagRow:SetPoint("TOPLEFT", PAD, -66)
 	win.bagRow:SetSize(INNER_W, S)
+	v.headerExtra = 32
+	local legend = CreateFrame("Frame", nil, win)
+	legend:EnableMouse(false)
+	legend:SetPoint("TOPLEFT", win, "TOPLEFT", PAD, -30)
+	local chips = {}
+	local ranks = {}
+	for i = 1, #MARKS do
+		if not MARKS[i].sell then ranks[#ranks + 1] = i end
+	end
+	table.sort(ranks, function(a, b) return MARKS[a].sort < MARKS[b].sort end)
+	for _, i in ipairs(ranks) do
+		local m = MARKS[i]
+		chips[#chips + 1] = { { m.r, m.g, m.b }, bagColor.short[m.name] or m.name }
+	end
+	chips[#chips + 1] = { { 0.15, 0.9, 0.2 }, "Set" }
+	chips[#chips + 1] = { { 0.95, 0.82, 0.45 }, "Soulbound" }
+	chips[#chips + 1] = { { 0.85, 0.85, 0.85 }, "Not soulbound" }
+	chips[#chips + 1] = { (ns.BagQuestColors and ns.BagQuestColors.have) or { 1, 0.35, 0.6 }, "Quest" }
+	chips[#chips + 1] = { (ns.BagQuestColors and ns.BagQuestColors.light) or { 0.84, 0.74, 1 }, "Start" }
+	chips[#chips + 1] = { (ns.BagQuestColors and ns.BagQuestColors.discard) or { 0.2, 0.9, 0.95 }, "Sell" }
+	chips[#chips + 1] = { { 0.45, 0.78, 0.42 }, "Reagents" }
+	local x, rowY = 0, 0
+	for _, chip in ipairs(chips) do
+		local w = 16 + #chip[2] * 7
+		if x > 0 and x + w > INNER_W then
+			x = 0
+			rowY = rowY - 14
+		end
+		local sq = legend:CreateTexture(nil, "OVERLAY")
+		sq:SetSize(8, 8)
+		sq:SetPoint("LEFT", legend, "LEFT", x, rowY)
+		sq:SetColorTexture(chip[1][1], chip[1][2], chip[1][3], 1)
+		local label = legend:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+		label:SetPoint("LEFT", sq, "RIGHT", 2, 0)
+		label:SetText(chip[2])
+		label:SetTextColor(0.92, 0.92, 0.92)
+		x = x + w
+	end
+	legend:SetSize(INNER_W, 12 - rowY)
 	win.bagSlots = {}
 	for bag = 1, LAST_BAG do
 		local button = bagSlot(v, bag, (bag - 1) * (S + GAP))
@@ -3288,35 +4073,35 @@ local function buildBags()
 	paintBagSlots()
 
 	win.restackBtn = win.AddButton("Restack", 80, "Restack",
-		"Joins part stacks of the same item, and moves an item into the bag that holds it (your reagent bag, a quiver, a soul bag) when that bag has a free slot. The number is how many slots that frees. In bag order it stays on the bar and also packs items into the same category order as the sorted view.",
+		"Joins part stacks of the same item, and moves an item into the bag that holds it (your reagent bag, a quiver, a soul bag) when that bag has a free slot. The number is how many slots that frees. In bag order the window is already grouped by color, and this button still joins stacks.",
 		function() restack(shownBags()) end)
 	win.sellJunk = win.AddButton("Sell junk", 70, "Sell your junk",
-		"Sells every gray item, everything you marked as junk, and anything with a black bag-order mark, that's worth something (never Perma). Only at a vendor.",
+		"Sells every gray item, everything you marked as junk, and anything with a teal bag-order mark, that's worth something (never Perma). Only at a vendor.",
 		function() sellJunk(false) end)
 
-	-- Junk bar: while you hold an item from your bags, a bar shows across the
-	-- top of the window. Drop the item on it to mark it as junk (sorted under
-	-- Junk and sold at vendors like grays); drop an item already marked to
-	-- unmark it. The item goes back to its slot either way.
+	-- Junk bar: while you hold an item from your bags, a drop target shows
+	-- in the top right corner, next to the color key. It stays in the header
+	-- so it does not cover bag items. Drop the item on it to mark it as junk
+	-- (sorted under Junk and sold at vendors like grays); drop an item already
+	-- marked to unmark it. The item goes back to its slot either way.
 	local junkBar = CreateFrame("Button", nil, win)
-	junkBar:SetPoint("TOPLEFT", win.content, "TOPLEFT", 0, 0)
-	junkBar:SetPoint("TOPRIGHT", win.content, "TOPRIGHT", 0, 0)
-	junkBar:SetHeight(34)
+	junkBar:SetSize(36, 20)
+	junkBar:SetPoint("TOPRIGHT", win, "TOPRIGHT", -8, -28)
 	junkBar:SetFrameLevel((win:GetFrameLevel() or 1) + 40)
 	junkBar:RegisterForClicks("LeftButtonUp")
 	junkBar:Hide()
+	legend:ClearAllPoints()
+	legend:SetPoint("TOPLEFT", win, "TOPLEFT", PAD, -30)
 	junkBar.bg = junkBar:CreateTexture(nil, "BACKGROUND")
 	junkBar.bg:SetAllPoints()
 	junkBar.edges = ns.newEdges(junkBar, "BORDER", 1)
 	ns.placeEdges(junkBar.edges, junkBar, 0, 1)
 	junkBar.icon = junkBar:CreateTexture(nil, "ARTWORK")
-	junkBar.icon:SetSize(18, 18)
-	junkBar.icon:SetPoint("LEFT", 10, 0)
+	junkBar.icon:SetSize(16, 16)
+	junkBar.icon:SetPoint("CENTER")
 	junkBar.icon:SetTexture("Interface\\MoneyFrame\\UI-GoldIcon")
 	junkBar.text = junkBar:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-	junkBar.text:SetPoint("LEFT", junkBar.icon, "RIGHT", 8, 0)
-	junkBar.text:SetPoint("RIGHT", -10, 0)
-	junkBar.text:SetJustifyH("LEFT")
+	junkBar.text:Hide()
 	local function heldItem()
 		local kind, id, link = GetCursorInfo()
 		if kind == "item" and type(id) == "number" and not ns.isSecret(id) then return id, link end
@@ -3330,6 +4115,11 @@ local function buildBags()
 		for _, t in ipairs(junkBar.edges) do t:SetColorTexture(r, g, b, hover and 1 or 0.7) end
 		junkBar.text:SetText(marked and "Drop here: no longer junk" or "Drop here: mark as junk (sold at vendors)")
 		junkBar.text:SetTextColor(r + 0.1, g + 0.1, b + 0.1)
+		if junkBar:IsMouseOver() then
+			GameTooltip:SetOwner(junkBar, "ANCHOR_BOTTOM")
+			GameTooltip:AddLine(marked and "Drop here: no longer junk" or "Drop here: mark as junk (sold at vendors)")
+			GameTooltip:Show()
+		end
 	end
 	local function dropped()
 		local id, link = heldItem()
@@ -3347,7 +4137,10 @@ local function buildBags()
 	junkBar:SetScript("OnReceiveDrag", dropped)
 	junkBar:SetScript("OnClick", dropped)
 	junkBar:SetScript("OnEnter", function() paintJunkBar(true) end)
-	junkBar:SetScript("OnLeave", function() paintJunkBar(false) end)
+	junkBar:SetScript("OnLeave", function()
+		paintJunkBar(false)
+		GameTooltip:Hide()
+	end)
 	function win.UpdateJunkBar()
 		if win:IsShown() and heldItem() then
 			paintJunkBar(junkBar:IsMouseOver())
@@ -3541,9 +4334,11 @@ function ns.ParkGameBank(park)
 	f:SetScale(1)
 	if not park then
 		f:SetAlpha(1)
-		if f.zydeHome then
+		-- Home anchors stay off the bank frame. A field written on BankFrame
+		-- taints that panel, and Escape then cannot close windows.
+		if ns.zydeBankHome then
 			f:ClearAllPoints()
-			f:SetPoint(unpack(f.zydeHome))
+			f:SetPoint(unpack(ns.zydeBankHome))
 		end
 		if f.EnableMouse then f:EnableMouse(true) end
 		if f.SetMouseClickEnabled then f:SetMouseClickEnabled(true) end
@@ -3554,10 +4349,10 @@ function ns.ParkGameBank(park)
 	if f.SetClampedToScreen then f:SetClampedToScreen(false) end
 	f:SetAlpha(1)
 	local left = f:GetLeft()
-	if not f.zydeHome and f.GetNumPoints and f:GetNumPoints() > 0 then
+	if not ns.zydeBankHome and f.GetNumPoints and f:GetNumPoints() > 0 then
 		local p, rel, rp, x, y = f:GetPoint(1)
 		if type(p) == "string" and type(x) == "number" and type(y) == "number" then
-			f.zydeHome = { p, rel or UIParent, rp or p, x, y }
+			ns.zydeBankHome = { p, rel or UIParent, rp or p, x, y }
 		end
 	end
 	local sw = UIParent:GetWidth()
@@ -4120,7 +4915,15 @@ local function buildBank()
 			if win.buyGuard then win.buyGuard:Hide() end
 		end
 		if bankOpening then return end
-		if not gameBankShown and CloseBankFrame then pcall(CloseBankFrame) end
+		-- CloseBankFrame hides a UI panel. Doing that inside Escape's own
+		-- close taints the panel manager, and the other windows stay open.
+		if not gameBankShown and CloseBankFrame then
+			C_Timer.After(0, function()
+				local live = bankFrame()
+				if gameBankShown or (bankView and bankView.win:IsShown()) then return end
+				if live and live:IsShown() then pcall(CloseBankFrame) end
+			end)
+		end
 	end)
 	return v
 end
@@ -4187,21 +4990,44 @@ local syncing = false
 local function sync()
 	if not bagsView or syncing then return end
 	local win = bagsView.win
-	syncing = true
 	if blizzOpen() then
+		syncing = true
 		if not win:IsShown() then win:Show() end
+		syncing = false
 	elseif win:IsShown() then
-		win:Hide()
+		-- CloseAllBags runs inside Escape, before the other windows close.
+		-- Hiding this window from that hook runs OnHide there, and Escape
+		-- then stops before the panels close. Hide on the next frame instead.
+		C_Timer.After(0, function()
+			if not bagsView or syncing then return end
+			if not blizzOpen() and bagsView.win:IsShown() then
+				syncing = true
+				bagsView.win:Hide()
+				syncing = false
+			end
+		end)
 	end
-	syncing = false
 end
 
 function closeBlizzard()
 	if syncing then return end
 	syncing = true
-	if blizzOpen() and CloseAllBags then pcall(CloseAllBags) end
-	local key = keyringId()
-	if key and CloseBag then pcall(CloseBag, key) end
+	-- CloseAllBags and CloseBag from this addon taint the bag close. Escape
+	-- calls CloseAllBags itself, and a tainted bag close stops the windows
+	-- after it from closing. Hide the frames this window replaced instead.
+	local bank = bankFrame()
+	local bankUp = bank and bank:IsShown()
+	for _, f in ipairs(blizzFrames()) do
+		if f:IsShown() then
+			local id = f.GetID and f:GetID()
+			-- The combined window is the bank's tabs while the banker is open.
+			if f == ContainerFrameCombinedBags and bankUp then
+				-- leave the bank tabs
+			elseif f == ContainerFrameCombinedBags or isMine(id) then
+				pcall(f.Hide, f)
+			end
+		end
+	end
 	syncing = false
 end
 
@@ -4417,7 +5243,7 @@ local function buildMemory()
 		b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
 		b.count:SetPoint("BOTTOMRIGHT", -2, 2)
 		b.req = b:CreateFontString(nil, "OVERLAY")
-		markFont(b.req, 9)
+		markFont(b.req, 10)
 		b.req:SetPoint("TOPRIGHT", -1, -1)
 		b.req:SetJustifyH("RIGHT")
 		b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
@@ -4508,12 +5334,20 @@ local function buildMemory()
 		req = (not ns.isSecret(req) and type(req) == "number") and req or nil
 		equip = (not ns.isSecret(equip) and type(equip) == "string") and equip or ""
 		classID = (not ns.isSecret(classID) and type(classID) == "number") and classID or nil
-		if req and req > 1 and (classID == 2 or (classID == 4 and equip ~= "")) then
-			local mine = UnitLevel("player")
-			local low = not ns.isSecret(mine) and type(mine) == "number" and mine < req
-			b.req:SetText(req)
-			if low then b.req:SetTextColor(1, 0.25, 0.2) else b.req:SetTextColor(1, 1, 1) end
-			b.req:Show()
+		if classID == 2 or (classID == 4 and equip ~= "") then
+			local getLevel = (C_Item and C_Item.GetDetailedItemLevelInfo) or GetDetailedItemLevelInfo
+			local lvl = getLevel and ns.safe(getLevel, it.link or it.id)
+			if not ns.isSecret(lvl) and type(lvl) == "number" and lvl > 1 then
+				local mine = UnitLevel("player")
+				local low = req and req > 1 and not ns.isSecret(mine) and type(mine) == "number" and mine < req
+				b.req:SetText(lvl)
+				if low then
+					b.req:SetTextColor(1, 0.25, 0.2)
+				else
+					b.req:SetTextColor(qr, qg, qb)
+				end
+				b.req:Show()
+			end
 		end
 		local text = (search:GetText() or ""):lower()
 		local show = text == "" or (it.name or ""):lower():find(text, 1, true) ~= nil
@@ -4631,6 +5465,149 @@ function ns.RefreshBankMemory()
 	if layoutMemory then layoutMemory() end
 end
 
+function ns.ArmBagUses()
+	if InCombatLockdown() or not bagsView then return end
+	local w = bagsView.win
+	if w:IsShown() or w.arming then return end
+	w.arming = true
+	w:SetAlpha(0)
+	w:Show()
+	refreshUses()
+	w:Hide()
+	w:SetAlpha(1)
+	w.arming = false
+end
+
+function ns.BindBagKeys()
+	if InCombatLockdown() or not bagsView then return end
+	local host = useLayer()
+	local bagHost = host.bags
+	if not bagHost then return end
+	local opener = _G.ZydeForeverBagOpen
+	if not opener then
+		opener = CreateFrame("Button", "ZydeForeverBagOpen", UIParent, "SecureActionButtonTemplate, SecureHandlerClickTemplate")
+		opener:SetSize(1, 1)
+		opener:SetPoint("TOPLEFT", UIParent, "TOPLEFT", 0, 0)
+		opener:SetFrameStrata("DIALOG")
+		opener:SetFrameLevel(1)
+		opener:EnableMouse(false)
+		if opener.SetMouseClickEnabled then opener:SetMouseClickEnabled(false) end
+		if opener.SetMouseMotionEnabled then opener:SetMouseMotionEnabled(false) end
+		opener:RegisterForClicks("AnyUp")
+		-- PostClick runs after the secure snippet, in normal addon code.
+		-- The bag window is toggled here. A timer started from the secure
+		-- snippet's attribute change never raised the window, and the bag key
+		-- is overridden, so nothing else opens it.
+		opener:HookScript("PostClick", function(self)
+			if self.zydeToggle then self.zydeToggle() end
+		end)
+	end
+	opener.zydeToggle = function()
+		local w = bagsView and bagsView.win
+		if not w or w.arming then return end
+		local now = GetTime()
+		if w.bagClickAt == now then return end
+		w.bagClickAt = now
+		if w:IsShown() then w:Hide() else w:Show() end
+	end
+	-- Keep the host on the full-screen use layer. The open button is 1x1, and
+	-- a use button parented under that lands off its slot. The host shows
+	-- itself, so it does not have to be a child of the open button. It is
+	-- not a child of the bag window.
+	if bagHost:GetParent() ~= host then bagHost:SetParent(host) end
+	bagHost:ClearAllPoints()
+	bagHost:SetAllPoints(host)
+	bagHost:SetFrameStrata("DIALOG")
+	bagHost:EnableMouse(false)
+	if bagHost.SetMouseClickEnabled then bagHost:SetMouseClickEnabled(false) end
+	if bagHost.SetMouseMotionEnabled then bagHost:SetMouseMotionEnabled(false) end
+	if not bagsView.win:IsShown() and bagHost:IsShown() then bagHost:Hide() end
+	-- A parent change can leave the old anchor in place while the cached
+	-- slot position still matches, and the button is not moved back.
+	for _, b in ipairs(bagsView.pool) do
+		if b.use then b.use.lx, b.use.ly = nil, nil end
+	end
+	if not opener:IsShown() then opener:Show() end
+	opener:EnableMouse(false)
+	-- Escape hides the bag window in a fight. Addon code cannot hide the
+	-- protected use host then, so a secure wrap does it. The same wrap shows
+	-- the host again when the bags open during a fight.
+	if not bagsView.win.zydeUseWrap and SecureHandlerWrapScript then
+		local header = _G.ZydeForeverBagUseWrap
+		if not header then
+			header = CreateFrame("Frame", "ZydeForeverBagUseWrap", UIParent, "SecureHandlerBaseTemplate")
+		end
+		header:SetFrameRef("host", bagHost)
+		local hideOk = pcall(SecureHandlerWrapScript, bagsView.win, "OnHide", header, [[
+			local host = owner:GetFrameRef("host")
+			if host then host:Hide() end
+		]])
+		local showOk = pcall(SecureHandlerWrapScript, bagsView.win, "OnShow", header, [[
+			local host = owner:GetFrameRef("host")
+			if host then host:Show() end
+		]])
+		if hideOk and showOk then bagsView.win.zydeUseWrap = true end
+	end
+	-- The host shows and hides itself. The open click only asks it to, so a
+	-- failed host Show cannot abort the click before PostClick opens the bags.
+	bagHost:SetAttribute("_onattributechanged", [[
+		if name ~= "zydehost" then return end
+		if value == 1 then self:Show() else self:Hide() end
+	]])
+	-- Do not Show or Hide the bag window in this snippet. That re-enters through
+	-- OnShow until the client aborts the click. PostClick toggles the window
+	-- after this snippet returns.
+	opener:SetAttribute("_onclick", [[
+		local bags = self:GetFrameRef("bags")
+		local uses = self:GetFrameRef("uses")
+		if not uses then return end
+		if bags and bags:IsShown() then
+			uses:SetAttribute("zydehost", 0)
+		else
+			uses:SetAttribute("zydehost", 1)
+		end
+	]])
+	opener:SetFrameRef("bags", bagsView.win)
+	opener:SetFrameRef("uses", bagHost)
+	if ClearOverrideBindings then ClearOverrideBindings(opener) end
+	if GetBindingKey and SetOverrideBindingClick then
+		for _, cmd in ipairs({ "OPENALLBAGS", "TOGGLEBACKPACK", "TOGGLEBAG1", "TOGGLEBAG2", "TOGGLEBAG3", "TOGGLEBAG4" }) do
+			local a, b = GetBindingKey(cmd)
+			if a then SetOverrideBindingClick(opener, false, a, "ZydeForeverBagOpen") end
+			if b then SetOverrideBindingClick(opener, false, b, "ZydeForeverBagOpen") end
+		end
+	end
+	local function wrap(btn)
+		-- Flags stay off the bag buttons. A field written on those secure
+		-- buttons taints their click, and the bag open that follows taints
+		-- Escape's close.
+		ns.bagOpenWrapped = ns.bagOpenWrapped or {}
+		if not btn or ns.bagOpenWrapped[btn] or not SecureHandlerWrapScript then return end
+		local ok = pcall(SecureHandlerWrapScript, btn, "OnClick", opener, [[
+			local bags = owner:GetFrameRef("bags")
+			local uses = owner:GetFrameRef("uses")
+			if uses then
+				if bags and bags:IsShown() then
+					uses:SetAttribute("zydehost", 0)
+				else
+					uses:SetAttribute("zydehost", 1)
+				end
+			end
+			return true
+		]])
+		if ok then
+			ns.bagOpenWrapped[btn] = true
+			btn:HookScript("PostClick", function()
+				if opener.zydeToggle then opener.zydeToggle() end
+			end)
+		end
+	end
+	wrap(MainMenuBarBackpackButton)
+	wrap(KeyRingButton)
+	wrap(CharacterReagentBag0Slot)
+	for i = 0, 3 do wrap(_G["CharacterBag" .. i .. "Slot"]) end
+end
+
 local installed = false
 local function install()
 	if installed or not on() or InCombatLockdown() then return end
@@ -4667,8 +5644,9 @@ local function install()
 		if type(_G[fn]) == "function" then hooksecurefunc(fn, sync) end
 	end
 	bagsView:Layout()
-	if BankFrame and not BankFrame.zydeOpenHook then
-		BankFrame.zydeOpenHook = true
+	ns.BindBagKeys()
+	ns.ArmBagUses()
+	if BankFrame then
 		BankFrame:HookScript("OnUpdate", function()
 			local win = _G.ZydeForeverBank
 			if win and win:IsShown() and ns.ParkGameBank then ns.ParkGameBank(true) end
@@ -4676,7 +5654,13 @@ local function install()
 		if UpdateUIPanelPositions then
 			hooksecurefunc("UpdateUIPanelPositions", function()
 				local win = _G.ZydeForeverBank
-				if win and win:IsShown() and ns.ParkGameBank then ns.ParkGameBank(true) end
+				if not (win and win:IsShown() and ns.ParkGameBank) then return end
+				-- Parking moves BankFrame. Doing that inside the panel update
+				-- taints the close that Escape is still finishing.
+				C_Timer.After(0, function()
+					local w = _G.ZydeForeverBank
+					if w and w:IsShown() and ns.ParkGameBank then ns.ParkGameBank(true) end
+				end)
 			end)
 		end
 		BankFrame:HookScript("OnShow", function()
@@ -4734,7 +5718,7 @@ for _, e in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "BAG_UPDATE", "BAG
 	"LEARNED_SPELL_IN_TAB", "NEW_RECIPE_LEARNED", "MERCHANT_SHOW", "MERCHANT_CLOSED",
 	"BANKFRAME_OPENED", "BANKFRAME_CLOSED", "PLAYERBANKSLOTS_CHANGED", "PLAYERBANKBAGSLOTS_CHANGED", "BANK_TABS_CHANGED", "PLAYER_MONEY", "CURSOR_CHANGED",
 	"AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
-	"MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED" }) do
+	"MAIL_SHOW", "MAIL_CLOSED", "TRADE_SHOW", "TRADE_CLOSED", "UPDATE_BINDINGS" }) do
 	pcall(ev.RegisterEvent, ev, e)
 end
 -- For a few seconds after login or a reload the game can flag everything you
@@ -4761,6 +5745,16 @@ local function allChanged()
 			if v:ItemSig() ~= v.holdSig then v:Changed() end
 		else
 			v:Changed()
+		end
+	end
+	if bagsView and not bagsView.win:IsShown() and not InCombatLockdown() and ns.ArmBagUses then
+		local w = bagsView.win
+		if not w.armQueued then
+			w.armQueued = true
+			C_Timer.After(0.2, function()
+				w.armQueued = nil
+				if ns.ArmBagUses then ns.ArmBagUses() end
+			end)
 		end
 	end
 end
@@ -4795,7 +5789,7 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 		for _, v in pairs(views) do
 			if v.SyncDropSlot then v:SyncDropSlot() end
 		end
-		if dropped then
+		if dropped and not restacking then
 			allChanged()
 			if bagsView and bagsView.win:IsShown() and not InCombatLockdown() then
 				-- pending means a full sort was queued. Do it now so the
@@ -4826,6 +5820,10 @@ ev:SetScript("OnEvent", function(_, event, isLogin, isReload)
 	if not bagsView then
 		if event == "PLAYER_REGEN_ENABLED" then install() end
 		return
+	end
+	if event == "UPDATE_BINDINGS" or event == "PLAYER_REGEN_ENABLED" then
+		if ns.BindBagKeys then ns.BindBagKeys() end
+		if event == "PLAYER_REGEN_ENABLED" and ns.ArmBagUses then ns.ArmBagUses() end
 	end
 	if event == "BAG_UPDATE" or event == "BAG_UPDATE_DELAYED" or event == "BANKFRAME_OPENED" or event == "BANKFRAME_CLOSED" then
 		markMoveStale()

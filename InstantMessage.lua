@@ -1,7 +1,8 @@
 -- Message window, in the shape of an old instant messenger.
 -- People you have whispered on the left, that conversation on the right.
 -- Each line is stamped with the time. History is kept. Delete removes a
--- chat. A star keeps that person at the top of the list.
+-- chat. A star keeps that person at the top of the list. Clear all removes
+-- every whisper that is not starred.
 -- /zyde im opens it. /zyde im Name starts a chat with that person.
 -- A whisper is kept and marked. The window stays closed until you open it
 -- (/zyde im, or the Open messages key under Zyde Forever).
@@ -845,17 +846,33 @@ local function captureFormatted(text, r, g, b)
 	end
 end
 
+-- Hook flags stay here. Writing a field onto the chat frame taints it, and a
+-- tainted chat click cannot open a profession link.
+local chatHooked = {}
+
 local function hookChatFrames()
 	local windows = NUM_CHAT_WINDOWS or 10
 	for i = 1, windows do
 		local frame = _G["ChatFrame" .. i]
-		if frame and not frame.zydeIMHist and frame.AddMessage and hooksecurefunc then
-			frame.zydeIMHist = true
+		if frame and not chatHooked[frame] and frame.AddMessage and hooksecurefunc then
+			chatHooked[frame] = true
 			-- Watch the line after the game has drawn it. Replacing AddMessage
 			-- and calling the original from here dropped secret echoes, so a
 			-- send could leave and never show in the chat window.
+			-- Read-only. This does not remove or replace the line. Skip the read
+			-- when the line is hidden from addons, or while the player is in
+			-- a dungeon, a fight, or dead: those are the times a bad read of
+			-- the line used to sit on the same call that draws it.
 			hooksecurefunc(frame, "AddMessage", function(self, text, r, g, b)
-				if self.zydeShortening or not on() then return end
+				if not on() then return end
+				if isSecret(text) or isSecret(r) or isSecret(g) or isSecret(b) then return end
+				local ok, hidden = pcall(function()
+					if InCombatLockdown and InCombatLockdown() then return true end
+					if UnitIsDeadOrGhost and UnitIsDeadOrGhost("player") then return true end
+					if IsInInstance and IsInInstance() then return true end
+					return false
+				end)
+				if not ok or hidden then return end
 				pcall(captureFormatted, text, r, g, b)
 			end)
 		end
@@ -1073,7 +1090,7 @@ listBg:SetColorTexture(0.09, 0.09, 0.1, 1)
 local listScroll = CreateFrame("ScrollFrame", nil, win)
 if listScroll.SetClipsChildren then listScroll:SetClipsChildren(true) end
 listScroll:SetPoint("TOPLEFT", 4, -48)
-listScroll:SetPoint("BOTTOMLEFT", 4, 6)
+listScroll:SetPoint("BOTTOMLEFT", 4, 28)
 listScroll:SetWidth(LEFT_W - 8)
 local listContent = CreateFrame("Frame", nil, listScroll)
 listContent:SetSize(LEFT_W - 8, 1)
@@ -1084,6 +1101,26 @@ listScroll:SetScript("OnMouseWheel", function(self, delta)
 	if h < 0 then h = 0 end
 	self:SetVerticalScroll(math.max(0, math.min(h, self:GetVerticalScroll() - delta * ROW_H)))
 end)
+
+-- Whispers only. Starred chats stay. Party, guild, and officer are not DMs.
+local clearBtn = CreateFrame("Button", nil, win)
+clearBtn:SetHeight(18)
+clearBtn:SetPoint("BOTTOMLEFT", 4, 6)
+clearBtn:SetWidth(LEFT_W - 8)
+clearBtn.bg = clearBtn:CreateTexture(nil, "BACKGROUND")
+clearBtn.bg:SetAllPoints()
+clearBtn.bg:SetColorTexture(0.16, 0.16, 0.18, 1)
+clearBtn.label = font(clearBtn:CreateFontString(nil, "OVERLAY"), 11)
+clearBtn.label:SetPoint("CENTER")
+clearBtn.label:SetText("Clear all")
+clearBtn.label:SetTextColor(1, 0.84, 0.55)
+clearBtn:SetScript("OnEnter", function(self)
+	GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+	GameTooltip:AddLine("Clear all", 1, 0.84, 0.35)
+	GameTooltip:AddLine("Deletes every whisper that is not starred.", 0.9, 0.9, 0.9, true)
+	GameTooltip:Show()
+end)
+clearBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
 
 local right = CreateFrame("Frame", nil, win)
 if right.SetClipsChildren then right:SetClipsChildren(true) end
@@ -1466,11 +1503,13 @@ applyLayout = function()
 	if mode == "whisper" then
 		listBg:Show()
 		listScroll:Show()
+		clearBtn:Show()
 		right:SetPoint("TOPLEFT", LEFT_W + 4, -48)
 		head:SetPoint("RIGHT", right, "RIGHT", -118, 0)
 	else
 		listBg:Hide()
 		listScroll:Hide()
+		clearBtn:Hide()
 		right:SetPoint("TOPLEFT", 6, -48)
 		head:SetPoint("RIGHT", right, "RIGHT", -8, 0)
 	end
@@ -1586,6 +1625,43 @@ delBtn:SetScript("OnClick", function()
 	store().chats[selected] = nil
 	selected = nil
 	paint()
+end)
+
+local function unstarredWhispers()
+	local n = 0
+	for _, chat in pairs(store().chats) do
+		if type(chat) == "table" and not chat.fav then n = n + 1 end
+	end
+	return n
+end
+
+local function clearUnstarredWhispers()
+	local chats = store().chats
+	local drop = {}
+	for key, chat in pairs(chats) do
+		if type(chat) ~= "table" or not chat.fav then drop[#drop + 1] = key end
+	end
+	for _, key in ipairs(drop) do
+		chats[key] = nil
+		if selected == key then selected = nil end
+	end
+	if paint then paint() end
+end
+
+StaticPopupDialogs["ZYDEFOREVER_IM_CLEAR"] = {
+	text = "Delete every whisper that is not starred?",
+	button1 = YES or "Yes",
+	button2 = NO or "No",
+	OnAccept = function() clearUnstarredWhispers() end,
+	timeout = 0,
+	whileDead = true,
+	hideOnEscape = true,
+	preferredIndex = 3,
+}
+
+clearBtn:SetScript("OnClick", function()
+	if unstarredWhispers() == 0 then return end
+	StaticPopup_Show("ZYDEFOREVER_IM_CLEAR")
 end)
 
 local function note(full, text, outgoing)

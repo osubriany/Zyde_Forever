@@ -194,6 +194,10 @@ end
 -- Left-click in the bag window while the pick list is open adds this item.
 -- Ctrl-click is the game's item preview, so it is left alone. A normal click
 -- with the list closed still picks the item up.
+function ns.FarmListOpen()
+	return listOpen and true or false
+end
+
 function ns.FarmWatchClick(btn)
 	if not on() or not btn or btn.empty then return false end
 	local ctrl = IsControlKeyDown()
@@ -253,6 +257,7 @@ win.pick:SetScript("OnClick", function()
 		listOpen = true
 		list:Show()
 	end
+	if ns.BagUsesRefresh then ns.BagUsesRefresh() end
 end)
 win.pick.label = win.pick:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
 win.pick.label:SetPoint("CENTER")
@@ -475,7 +480,10 @@ fillList = function()
 	if list.scroll.UpdateScrollChildRect then list.scroll:UpdateScrollChildRect() end
 end
 
-list:SetScript("OnHide", function() listOpen = false end)
+list:SetScript("OnHide", function()
+	listOpen = false
+	if ns.BagUsesRefresh then ns.BagUsesRefresh() end
+end)
 
 local function showTracker()
 	placeWin()

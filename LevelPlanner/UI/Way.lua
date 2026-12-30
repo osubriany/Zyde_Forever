@@ -89,7 +89,7 @@ function Way.Run(msg)
 		map, zoneName = Way.FindZone(w.zone)
 		if not map then ns.print('Waypoint: no zone called "' .. w.zone .. '". ' .. USAGE) return end
 	else
-		map = C_Map.GetBestMapForUnit("player")
+		map = ns.playerMap and ns.playerMap()
 		if not map then ns.print("Waypoint: can't tell which zone you're in - add the zone: /way <zone> x y") return end
 	end
 	local name = w.name ~= "" and w.name

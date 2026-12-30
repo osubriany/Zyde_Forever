@@ -108,6 +108,8 @@ Open `/zyde` and choose **My Class** to configure your Warlock.
 - **Icons over nearby objects**: the game's interact icons over herbs, ore and chests, spotted from further away.
 - **Quest mobs nearby** (Questie): a gold edge on quest mobs' nameplates, a count of them near you, and a key to target one.
 - **Rare announcer**: when a rare or rare elite shows up (nameplate, target, mouseover or minimap marker), its name flashes on screen with a sound and a chat line, once per 5 minutes. The quest mob target key goes for rares you've just seen first.
+- **Reputation tracker**: a window of the factions you pick. Each line shows the standing and a bar of progress through it. Pick opens the factions you know. The list is kept for this character.
+- **Alterac Valley quests**: talking to the quest giver accepts and turns in the repeatable Alterac Valley quests (armor scraps, supplies, crystals, blood, Call of Air, and stables). Hold Shift to do that visit yourself.
 - **Questie drop chances** (Questie): the drop % and your odds of getting the item on your next kill, under Questie's nameplate icon.
 
 ### Bags & vendors
@@ -132,7 +134,7 @@ Scores gear for your class and spec.
 - Upgrade marks on quest rewards and on items in your bags. While quest marks are on, Zygor's own quest reward arrow is turned off, and comes back if you turn them off (`/ga quest`).
 - Advice on loot rolls.
 - A popup when you loot an upgrade.
-- At the auction house: upgrade % on listings, and an Upgrades panel that opens when a search finds upgrades.
+- At the auction house: an upgrade arrow on listings, the upgrade % while Alt is held, and an Upgrades panel that opens when a search finds upgrades.
 
 ### Level planner (`/lp`, needs Questie)
 Plans the next hour of levelling for the most XP per minute, and keeps re-planning as you go.

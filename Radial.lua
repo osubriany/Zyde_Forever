@@ -1079,7 +1079,16 @@ local function buildEditor()
 	end)
 	local bags = smallButton("Bags", 64)
 	bags:SetPoint("LEFT", macros, "RIGHT", 6, 0)
-	bags:SetScript("OnClick", function() if ToggleAllBags then pcall(ToggleAllBags) end end)
+	bags:SetScript("OnClick", function()
+		-- ToggleAllBags from this click taints the bag close. Escape then
+		-- cannot close the other windows. The bag window opens on its own.
+		local w = _G.ZydeForeverBags
+		if w and ns.F and ns.F("bagWindow") then
+			if w:IsShown() then w:Hide() else w:Show() end
+			return
+		end
+		if ToggleAllBags then pcall(ToggleAllBags) end
+	end)
 	local clear = smallButton("Clear all", 80)
 	clear:SetPoint("BOTTOMRIGHT", -12, 34)
 	clear:SetScript("OnClick", function()

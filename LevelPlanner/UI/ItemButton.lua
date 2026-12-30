@@ -132,7 +132,7 @@ local function inQuestZone(questId)
 	local area = qo and qo.zoneOrSort
 	if type(area) ~= "number" or area <= 0 then return false end
 	local map = ns.Geo.UiMapForArea(area)
-	local mine = C_Map.GetBestMapForUnit("player")
+	local mine = ns.playerMap and ns.playerMap()
 	return map ~= nil and mine == map
 end
 
@@ -368,6 +368,7 @@ function IB.Init()
 			if current and current.mode == "use" then
 				local getCd = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
 				local start, dur = getCd(current.item)
+				if ns.isSecret(start) or ns.isSecret(dur) then return end
 				if start and dur then btn.cooldown:SetCooldown(start, dur) end
 			end
 		elseif event == "UPDATE_BINDINGS" then

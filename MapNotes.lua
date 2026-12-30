@@ -251,3 +251,39 @@ ns.MapNotesCommand = function(arg)
 	print(P .. ("%d map marker%s on %d map%s. Alt-click the map to add one, alt-click a marker to remove it, right-click to rename. /zyde mapnotes clear empties the open map.")
 		:format(total, total == 1 and "" or "s", maps, maps == 1 and "" or "s"))
 end
+
+---------------------------------------------------------------------------
+-- Closing the world map cancels the world-quest refresh timer. The game
+-- creates that timer in the map's OnShow, and cancels it on hide with no
+-- check. If OnShow stops early, the timer is never made, hide errors, and
+-- Escape stops before the other windows close. After a failed open, start
+-- the same timer so hide can cancel it. This does not hook the map's scripts.
+---------------------------------------------------------------------------
+local function worldQuestProvider()
+	local providers = WorldMapFrame and WorldMapFrame.dataProviders
+	if not providers then return end
+	local mixin = WorldQuestDataProviderMixin
+	for provider in pairs(providers) do
+		if mixin and provider.OnShow == mixin.OnShow then return provider end
+		if provider.PingQuestID and provider.RefreshAllData and provider.OnHide then return provider end
+	end
+end
+
+local function armWorldQuestTicker()
+	if not (WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown()) then return end
+	local provider = worldQuestProvider()
+	if not provider then return end
+	local ticker = provider.ticker
+	if ticker ~= nil then return end
+	if not C_Timer or not C_Timer.NewTicker then return end
+	provider.ticker = C_Timer.NewTicker(0.5, function()
+		if provider.RefreshAllData then pcall(provider.RefreshAllData, provider) end
+	end)
+end
+
+local mapCloseGuard = CreateFrame("Frame")
+mapCloseGuard:SetScript("OnUpdate", function()
+	if WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown() then
+		armWorldQuestTicker()
+	end
+end)

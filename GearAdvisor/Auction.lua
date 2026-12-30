@@ -1,4 +1,4 @@
--- Auction: upgrade arrows and % on auction house rows, and the "Upgrades panel" beside the window.
+-- Auction: upgrade arrows on auction house rows, the % while Alt is held, and the "Upgrades panel" beside the window.
 -- Forever's client may show either auction window, so both are handled (AHledger hooks both too):
 --   classic: AuctionFrame, BrowseButton1..8 (icon BrowseButton<i>Item), AuctionFrameBrowse_Update,
 --            GetAuctionItemLink("list", offset + i).
@@ -56,7 +56,7 @@ local function refreshClassic()
 		local icon = _G["BrowseButton" .. i .. "Item"] or button
 		if icon then
 			local link = enabled() and button and button:IsShown() and ns.safe(GetAuctionItemLink, "list", offset + i)
-			if link then ns.Marks.apply(icon, link) else ns.Marks.hide(icon) end
+			if link then ns.Marks.apply(icon, link, nil, { pctAlt = true }) else ns.Marks.hide(icon) end
 		end
 	end
 end
@@ -101,8 +101,8 @@ local function refreshModern()
 		local holder = holderOf(row)
 		if ns.isSecret(id) then id = nil end
 		if id and enabled() then
-			-- Always show the % beside the arrow (requested 2026-11-11).
-			ns.Marks.apply(holder, "item:" .. id, nil, { pctBeside = true })
+			-- Arrow always; the % only while Alt is held, so the stack count stays readable.
+			ns.Marks.apply(holder, "item:" .. id, nil, { pctAlt = true })
 		else
 			ns.Marks.hide(holder)
 		end

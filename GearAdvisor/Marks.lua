@@ -1,7 +1,7 @@
 -- Marks (phase c): a small arrow on item buttons that hold an upgrade for you. Green = upgrade you
 -- can wear now, blue = future upgrade (wearable within a few levels). Hold Shift to see the % instead.
--- Drawn on Blizzard's bags, the vendor window and Baganator's bags; the auction house uses the same
--- marks (Auction.lua).
+-- Drawn on Blizzard's bags, the vendor window and Baganator's bags. Auction rows use the same arrow;
+-- their % stays hidden until Alt is held, so it does not cover the stack count (Auction.lua).
 -- Game facts used (seen working on Forever by SimGearForever, 2026-10-20..11-05):
 --   ContainerFrameContainer.ContainerFrames / ContainerFrameCombinedBags / ContainerFrame1..13, buttons
 --   via EnumerateValidItems or .Items, button:GetBagID() + :GetID(); hooking the bag frames' Update
@@ -81,13 +81,14 @@ function Marks.verdict(link)
 end
 
 -- Shows or hides the mark on one button for `link`. anchor: where the arrow sits (default the button).
--- opts.pctBeside: always show the % to the right of the arrow (auction house rows).
+-- opts.pctAlt: auction house rows. The arrow stays; the % shows beside it only while Alt is held.
 function Marks.apply(button, link, anchor, opts)
 	if not enabled() then Marks.hide(button) return end
 	local kind, r = Marks.verdict(link)
 	if not kind then Marks.hide(button) return kind end
 	local m = markOf(button, anchor)
-	if opts and opts.pctBeside then
+	local altPct = opts and opts.pctAlt
+	if altPct and IsAltKeyDown and IsAltKeyDown() then
 		if m.mode ~= "beside" then
 			m.text:ClearAllPoints()
 			m.text:SetPoint("LEFT", m.arrow, "RIGHT", 1, 0)
@@ -100,7 +101,12 @@ function Marks.apply(button, link, anchor, opts)
 		m.text:Show()
 		return kind
 	end
-	if IsShiftKeyDown() then
+	if m.mode == "beside" then
+		m.text:ClearAllPoints()
+		m.text:SetPoint("TOPLEFT", anchor or button, "TOPLEFT", 2, -2)
+		m.mode = nil
+	end
+	if not altPct and IsShiftKeyDown() then
 		m.arrow:Hide()
 		m.text:SetText(("+%d%%"):format(math.floor(r.pct + 0.5)))
 		m.text:SetTextColor(COLORS[kind][1], COLORS[kind][2], COLORS[kind][3])
@@ -302,7 +308,7 @@ events:SetScript("OnEvent", function(_, event, arg1)
 		if arg1 == "Baganator" then setupBaganator() end
 		return
 	end
-	if event == "MODIFIER_STATE_CHANGED" and arg1 ~= "LSHIFT" and arg1 ~= "RSHIFT" then return end
+	if event == "MODIFIER_STATE_CHANGED" and arg1 ~= "LSHIFT" and arg1 ~= "RSHIFT" and arg1 ~= "LALT" and arg1 ~= "RALT" then return end
 	if event == "PLAYER_REGEN_ENABLED" then
 		if not waitingForCombat then return end
 		waitingForCombat = false

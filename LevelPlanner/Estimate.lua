@@ -61,7 +61,7 @@ end
 -- The pool right now (0 when the game hides it or has none).
 function E.RestedPool()
 	local r = GetXPExhaustion and GetXPExhaustion()
-	if r == nil or (ns.isSecret and ns.isSecret(r)) or type(r) ~= "number" then return 0 end
+	if (ns.isSecret and ns.isSecret(r)) or r == nil or type(r) ~= "number" then return 0 end
 	return math.max(0, r)
 end
 

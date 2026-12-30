@@ -24,7 +24,9 @@ local prevMapPos, prevMapAt -- last position in the previous map, when the sampl
 -- A real zone (or city, dungeon...) map, not a continent or the world. Right after a loading
 -- screen the game can briefly place you on the continent map, which looks like a "crossing".
 local function isZoneMap(map)
+	if ns.isSecret(map) or type(map) ~= "number" then return false end
 	local info = map and C_Map.GetMapInfo(map)
+	if info and (ns.isSecret(info.mapType) or type(info.mapType) ~= "number") then return false end
 	return not (info and info.mapType and info.mapType < 3) -- 0 cosmic, 1 world, 2 continent
 end
 
@@ -204,7 +206,7 @@ end
 function L.Bind()
 	local bind = ns.char.bind
 	local home = GetBindLocation and GetBindLocation()
-	if not home or home == "" or (bind and bind.name == home) then return bind end
+	if ns.isSecret(home) or type(home) ~= "string" or home == "" or (bind and bind.name == home) then return bind end
 	for contMap, list in pairs(char().taxi) do
 		for name, pos in pairs(list) do
 			if name == home or name:find(home .. ",", 1, true) == 1 then
@@ -223,7 +225,7 @@ local STATE_UNREACHABLE = FS and FS.Unreachable or 2
 local STATE_CURRENT = FS and FS.Current or 0
 
 local function readTaxiMap()
-	local taxiMap = (GetTaxiMapID and ns.safe(GetTaxiMapID)) or ns.Geo.ContinentOf(C_Map.GetBestMapForUnit("player"))
+	local taxiMap = (GetTaxiMapID and ns.safe(GetTaxiMapID)) or ns.Geo.ContinentOf(ns.playerMap and ns.playerMap())
 	if not taxiMap then return end
 	local known = char().taxi
 	known[taxiMap] = known[taxiMap] or {}
@@ -293,7 +295,7 @@ end
 -- Only used when the client says which nodes are undiscovered (never guess "known").
 function L.RefreshKnownFromMap()
 	if not (C_TaxiMap and C_TaxiMap.GetTaxiNodesForMap) then return end
-	local here = C_Map.GetBestMapForUnit("player")
+	local here = ns.playerMap and ns.playerMap()
 	local cont = here and ns.Geo.ContinentOf(here)
 	if not cont then return end
 	local nodes = ns.safe(C_TaxiMap.GetTaxiNodesForMap, cont)
@@ -355,6 +357,7 @@ end
 local function recordBind(reason)
 	local p = ns.Geo.PlayerPoint()
 	local name = GetBindLocation and GetBindLocation()
+	if ns.isSecret(name) or type(name) ~= "string" then return end
 	if not p or not p.map or not name then return end
 	ns.char.bind = { name = name, map = p.map, x = p.x, y = p.y }
 	ns.dprint("hearthstone location learned (" .. reason .. "): " .. name)

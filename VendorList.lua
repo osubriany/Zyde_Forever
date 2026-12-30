@@ -10,7 +10,7 @@
 -- items with a Sell button (12 at a time: all can be bought back).
 -- At the auction house, a panel lists the "Auction it" items, best first,
 -- with the price to post at; click one to put it in the sell slot.
--- Blizzard's bag windows: gold coin = vendor, gold-bordered auctioneer = auction.
+-- Blizzard's bag windows: gold coin = vendor, green-bordered auctioneer = auction.
 --
 -- Auction vs vendor (AHledger prices):
 --   AH price  = the lower of the median and the cheapest listing (you'd have
@@ -381,7 +381,38 @@ local function scan()
 	local missing = false
 	-- How many of each item across all stacks.
 	local totals, inAuctionList = {}, {}
-	local items = ns.Bags.items() -- your bags (0 to NUM_BAG_SLOTS), shared and read once per change
+	-- Bags.items is the backpack and the four bag slots. This window also
+	-- draws the reagent bag and the keyring, which are outside that range,
+	-- so a slot there never reached bySlot and never got a dash.
+	local items, seen = {}, {}
+	for _, info in ipairs(ns.Bags.items()) do
+		local key = tostring(info.bag) .. ":" .. tostring(info.slot)
+		if not seen[key] then
+			seen[key] = true
+			items[#items + 1] = info
+		end
+	end
+	if ns.PlayerBagIds and C_Container and C_Container.GetContainerNumSlots and C_Container.GetContainerItemInfo then
+		local last = NUM_BAG_SLOTS or 4
+		for _, bag in ipairs(ns.PlayerBagIds()) do
+			if type(bag) == "number" and (bag < 0 or bag > last) then
+				local n = ns.safe(C_Container.GetContainerNumSlots, bag)
+				if not ns.isSecret(n) and type(n) == "number" then
+					for slot = 1, n do
+						local info = ns.safe(C_Container.GetContainerItemInfo, bag, slot)
+						if type(info) == "table" and not ns.isSecret(info) and info.itemID and not ns.isSecret(info.itemID) then
+							local key = bag .. ":" .. slot
+							if not seen[key] then
+								seen[key] = true
+								info.bag, info.slot = bag, slot
+								items[#items + 1] = info
+							end
+						end
+					end
+				end
+			end
+		end
+	end
 	for _, info in ipairs(items) do
 		local key = info.hyperlink or info.itemID
 		totals[key] = (totals[key] or 0) + R.slotCount(info.bag, info.slot, info)
@@ -499,7 +530,7 @@ end)
 
 ---------------------------------------------------------------------------
 -- Blizzard's own bag windows: a gold coin on "Vendor it" items, an
--- auctioneer badge with a gold border on "Auction it" items
+-- auctioneer badge with a green border on "Auction it" items
 ---------------------------------------------------------------------------
 local MARK_TEX = {
 	vendor = "Interface\\MoneyFrame\\UI-GoldIcon",
@@ -516,8 +547,8 @@ local function markFor(button)
 	m.icon:SetSize(15, 15)
 	m.icon:SetPoint("TOPRIGHT", -1, -1)
 	m.edges = ns.newEdges(m, "OVERLAY", 6)
-	ns.placeEdges(m.edges, m, 0, 2)
-	for _, t in ipairs(m.edges) do t:SetColorTexture(1, 0.82, 0.2, 1) end
+	ns.placeEdges(m.edges, m, 0, 1)
+	for _, t in ipairs(m.edges) do t:SetColorTexture(COLORS.auction[1], COLORS.auction[2], COLORS.auction[3], 1) end
 	marks[button] = m
 	return m
 end
@@ -552,7 +583,7 @@ panel:Hide()
 
 panel.title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 panel.title:SetPoint("TOPLEFT", 8, -7)
-panel.title:SetTextColor(0.35, 1, 0.35)
+panel.title:SetTextColor(COLORS.vendor[1], COLORS.vendor[2], COLORS.vendor[3])
 
 panel.total = panel:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
 panel.total:SetPoint("BOTTOMLEFT", 8, 10)
@@ -682,13 +713,13 @@ ah:SetSize(300, 60)
 ah:SetFrameStrata("HIGH")
 ah:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
 ah:SetBackdropColor(0.08, 0.08, 0.08, 0.92)
-ah:SetBackdropBorderColor(1, 0.82, 0.2, 0.8)
+ah:SetBackdropBorderColor(COLORS.auction[1], COLORS.auction[2], COLORS.auction[3], 0.8)
 ah:EnableMouse(true)
 ah:Hide()
 
 ah.title = ah:CreateFontString(nil, "OVERLAY", "GameFontNormal")
 ah.title:SetPoint("TOPLEFT", 8, -7)
-ah.title:SetTextColor(1, 0.82, 0.2)
+ah.title:SetTextColor(COLORS.auction[1], COLORS.auction[2], COLORS.auction[3])
 ah.hint = ah:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
 ah.hint:SetPoint("BOTTOMLEFT", 8, 7)
 ah.hint:SetText("Click: put in the sell slot   Shift-click: keep it")
@@ -762,7 +793,7 @@ local function row(i)
 	r:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	r.hl = r:CreateTexture(nil, "HIGHLIGHT")
 	r.hl:SetAllPoints()
-	r.hl:SetColorTexture(1, 0.82, 0.2, 0.12)
+	r.hl:SetColorTexture(COLORS.auction[1], COLORS.auction[2], COLORS.auction[3], 0.12)
 	r.icon = r:CreateTexture(nil, "ARTWORK")
 	r.icon:SetSize(ROW_H - 4, ROW_H - 4)
 	r.icon:SetPoint("LEFT")
@@ -914,6 +945,114 @@ ev:SetScript("OnEvent", function(_, event)
 end)
 
 ns.OnFeatureChanged(function(key) if key == "vendor" then refreshAll() end end)
+
+-- Auction-sellable slots: the border that is already there becomes dashes
+-- of that same color. Unmarked slots get a light gray dash. The solid
+-- edges are hidden while the dashes show, so the mark's color stays put.
+local DASH_GAP, DASH_THICK = 3, 2
+local function hideEdgeList(list)
+	if not list then return end
+	for _, t in ipairs(list) do t:Hide() end
+end
+local function dashRun(mark, i, across, length, x, y, r, g, bl)
+	local n = math.floor((length + DASH_GAP) / (4 + DASH_GAP))
+	if n < 1 then n = 1 end
+	local dash = math.floor((length - (n - 1) * DASH_GAP) / n)
+	if dash < 2 then dash = 2 end
+	local used = n * dash + (n - 1) * DASH_GAP
+	local origin = math.floor((length - used) / 2)
+	for k = 0, n - 1 do
+		i = i + 1
+		local t = mark.bits[i]
+		if not t then
+			t = mark:CreateTexture(nil, "OVERLAY", nil, 7)
+			mark.bits[i] = t
+		end
+		t:SetColorTexture(r, g, bl, 1)
+		t:ClearAllPoints()
+		local pos = origin + k * (dash + DASH_GAP)
+		if across then
+			t:SetSize(dash, DASH_THICK)
+			t:SetPoint("TOPLEFT", mark, "TOPLEFT", x + pos, y)
+		else
+			t:SetSize(DASH_THICK, dash)
+			t:SetPoint("TOPLEFT", mark, "TOPLEFT", x, y - pos)
+		end
+		t:Show()
+	end
+	return i
+end
+local function layoutDashes(mark, b, r, g, bl)
+	local w, h = b:GetWidth(), b:GetHeight()
+	if ns.isSecret(w) or type(w) ~= "number" or w < 8 then w = 37 end
+	if ns.isSecret(h) or type(h) ~= "number" or h < 8 then h = 37 end
+	local i = 0
+	i = dashRun(mark, i, true, w, 0, 0, r, g, bl)
+	i = dashRun(mark, i, true, w, 0, -(h - DASH_THICK), r, g, bl)
+	local side = h - DASH_THICK * 2
+	if side >= 4 then
+		i = dashRun(mark, i, false, side, 0, -DASH_THICK, r, g, bl)
+		i = dashRun(mark, i, false, side, w - DASH_THICK, -DASH_THICK, r, g, bl)
+	end
+	for j = i + 1, #mark.bits do mark.bits[j]:Hide() end
+end
+function ns.MarkBagAuctionDash(b, bag, slot)
+	if not b then return end
+	local auction = false
+	local function slotAuction(checkBag, checkSlot)
+		if type(checkBag) ~= "number" or type(checkSlot) ~= "number" then return false end
+		return ns.Vendor and ns.Vendor.Verdict and ns.Vendor.Verdict(checkBag, checkSlot) == "auction"
+	end
+	if slotAuction(bag, slot) then auction = true end
+	if not auction and type(b.slots) == "table" then
+		for _, s in ipairs(b.slots) do
+			if s and slotAuction(s.bag, s.slot) then auction = true break end
+		end
+	end
+	if not auction then
+		if b.zydeDash then b.zydeDash:Hide() end
+		return
+	end
+	local r, g, bl = 0.82, 0.82, 0.82
+	if b.zydeSetMark and b.zydeSetMark:IsShown() then
+		r, g, bl = 0.15, 0.9, 0.2
+		if ns.EquipSetColor and ns.BagSlotEquipGroup then
+			local group = ns.BagSlotEquipGroup(bag, slot)
+			if not group and type(b.slots) == "table" then
+				for _, s in ipairs(b.slots) do
+					if s then
+						group = ns.BagSlotEquipGroup(s.bag, s.slot)
+						if group then break end
+					end
+				end
+			end
+			if group then r, g, bl = ns.EquipSetColor(group) end
+		end
+	elseif b.zydeQuestColor then
+		r, g, bl = b.zydeQuestColor[1], b.zydeQuestColor[2], b.zydeQuestColor[3]
+	elseif b.zydeScrapColor then
+		r, g, bl = b.zydeScrapColor[1], b.zydeScrapColor[2], b.zydeScrapColor[3]
+	elseif b.zydeImpColor then
+		r, g, bl = b.zydeImpColor.r, b.zydeImpColor.g, b.zydeImpColor.b
+	end
+	hideEdgeList(b.impEdge)
+	if b.zMarks then hideEdgeList(b.zMarks.scrapEdges) end
+	if b.zydeSetMark then b.zydeSetMark:Hide() end
+	if b.zydeQuestMark then b.zydeQuestMark:Hide() end
+	local mark = b.zydeDash
+	if not mark then
+		mark = CreateFrame("Frame", nil, b)
+		mark:SetAllPoints(b)
+		mark:EnableMouse(false)
+		if mark.SetMouseClickEnabled then mark:SetMouseClickEnabled(false) end
+		if mark.SetMouseMotionEnabled then mark:SetMouseMotionEnabled(false) end
+		mark.bits = {}
+		b.zydeDash = mark
+	end
+	if b.GetFrameLevel then mark:SetFrameLevel((b:GetFrameLevel() or 0) + 6) end
+	layoutDashes(mark, b, r, g, bl)
+	mark:Show()
+end
 
 ns.Vendor = {
 	-- For the bag window: "vendor", "auction", "keep" or "check" for a bag slot (nil when off).

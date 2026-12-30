@@ -107,7 +107,7 @@ function Shop.Refresh()
 	panel:SetPoint("TOPLEFT", ah, "TOPRIGHT", 4, 0)
 	for i, w in ipairs(list) do
 		local r = row(i)
-		local have = getItemCount and getItemCount(w.id) or 0
+		local have = ns.itemCount and ns.itemCount(w.id) or 0
 		local _, link, quality
 		if getItemInfo then _, link, quality = getItemInfo(w.id) end
 		r.id, r.link, r.quest = w.id, link, w.quest
@@ -156,7 +156,7 @@ function Shop.AutoBuy()
 		if w then
 			local _, _, price, perBuy, available = GetMerchantItemInfo(i)
 			perBuy = (perBuy and perBuy > 0) and perBuy or 1
-			local missing = w.need - ((getItemCount and getItemCount(id)) or 0)
+			local missing = w.need - ((ns.itemCount and ns.itemCount(id)) or 0)
 			if missing > 0 and price and price > 0 then
 				local buys = math.ceil(missing / perBuy)
 				if available and available >= 0 then buys = math.min(buys, available) end

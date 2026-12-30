@@ -28,7 +28,6 @@ ScrapList.lua
 Ammo.lua
 InfoBar.lua
 ThreatBox.lua
-LooseMobs.lua
 PullLight.lua
 PetCare.lua
 FeedPicker.lua
@@ -42,9 +41,14 @@ BossAlertsData.lua
 BossAlerts.lua
 HunterTracking.lua
 NpcKeys.lua
+AvQuests.lua
 MarkerWheel.lua
 Radial.lua
 Mounts.lua
+MountGear.lua
+ArgentDawn.lua
+EquipSetMark.lua
+QuestBagMark.lua
 BagWindow.lua
 MapNotes.lua
 MapShare.lua
@@ -114,3 +118,4 @@ ItemCounts.lua
 InventoryCsv.lua
 LootFeed.lua
 FarmTracker.lua
+ReputationTracker.lua
