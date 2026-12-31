@@ -405,6 +405,8 @@ local function fightLocked()
 	return locked and true or false
 end
 local function scrollTo(v)
+	-- With secure buttons in the list the game refuses to scroll it in a fight.
+	if fightLocked() and scroll.IsProtected and scroll:IsProtected() then return end
 	local n = plainNum(v)
 	if n then scroll:SetVerticalScroll(math.max(0, math.min(maxScroll(), n))) end
 	rememberScroll()
@@ -896,6 +898,9 @@ local function rowInView(r)
 	return top > viewBottom and bottom < viewTop
 end
 local function setQuestClickMouse()
+	-- The game blocks EnableMouse on secure buttons during a fight. The covers
+	-- are switched on by PLAYER_REGEN_DISABLED, just before that starts.
+	if fighting() then return end
 	local take = questClickTakesMouse()
 	for _, r in ipairs(rows) do
 		local visible = rowInView(r)
@@ -924,16 +929,14 @@ local function createQuestClick()
 	armQuestClick(b)
 	b:EnableMouse(false)
 	if b.SetMouseClickEnabled then b:SetMouseClickEnabled(false) end
-	-- Out of combat the cover opens the map and the quest log itself. A fight
-	-- uses the secure click armed above, because those calls are blocked then.
-	b:SetScript("OnClick", function(self, button)
-		local row = self.row
-		local q = row and row.quest
-		if not q then return end
-		if IsShiftKeyDown() then linkQuest(q) return end
-		if InCombatLockdown() then return end
-		if button == "RightButton" then openInLog(q)
-		elseif ToggleWorldMap then pcall(ToggleWorldMap) end
+	-- OnClick belongs to the secure template: setting it here would replace the
+	-- click armed above. Shift-click runs no secure action, only this paste.
+	b:SetAttribute("shift-type1", "")
+	b:SetAttribute("shift-type2", "")
+	b:SetScript("PostClick", function(self)
+		local q = self.row and self.row.quest
+		local shift = IsShiftKeyDown()
+		if q and not isSecret(shift) and shift then linkQuest(q) end
 	end)
 	b:SetScript("OnEnter", function(self)
 		local row = self.row

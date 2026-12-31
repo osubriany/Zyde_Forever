@@ -4272,6 +4272,31 @@ local function buildBags()
 	end)
 	win:SetScript("OnHide", function()
 		pop:Hide()
+		-- (ns.ArmBagUses opens and closes the window unseen: nothing was looked at)
+		if win.arming then return end
+		-- The bag key hides the item buttons in a fight. Escape and the close button
+		-- can't, and the game skips a secure wrap on this window then. Left alone, a
+		-- right-click where a slot was (turning the camera) uses that item. So the
+		-- window comes back, and closes when the fight ends.
+		if InCombatLockdown() then
+			C_Timer.After(0, function()
+				local host = useLayer().bags
+				if not InCombatLockdown() or win:IsShown() or not (host and host:IsShown()) then return end
+				win:Show()
+				if not v.afterFight then
+					v.afterFight = CreateFrame("Frame")
+					v.afterFight:SetScript("OnEvent", function(f)
+						f:UnregisterEvent("PLAYER_REGEN_ENABLED")
+						win:Hide()
+					end)
+				end
+				v.afterFight:RegisterEvent("PLAYER_REGEN_ENABLED")
+				if not ns.bagOpenTold then
+					ns.bagOpenTold = true
+					print(P .. "the bags close when the fight ends. The bag key closes them right away")
+				end
+			end)
+		end
 		-- Closing the bags means you've seen what's new, as in the game's own bags.
 		if C_NewItems and C_NewItems.ClearAll then pcall(C_NewItems.ClearAll) end
 		closeBlizzard()

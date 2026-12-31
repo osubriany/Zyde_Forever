@@ -14,7 +14,7 @@ local RETRY = 5
 local BUFF_SECONDS = 2 * 60 * 60
 
 local button, ticker
-local refresh
+local refresh, askLater
 
 local function savedUntil()
 	local t = ZydeForeverDB and ZydeForeverDB.magicalAwarenessUntil
@@ -151,12 +151,10 @@ local function busy()
 end
 
 local function hideButton()
-	if not button then return end
-	-- A fight cannot hide this button, because using the item has to stay
-	-- clickable. Fading it out still takes it off the screen.
-	button:SetAlpha(0)
-	if button.EnableMouse then pcall(button.EnableMouse, button, false) end
-	if not InCombatLockdown() then button:Hide() end
+	-- The game locks this button during a fight. It is taken down as the fight
+	-- starts (PLAYER_REGEN_DISABLED comes just before the lock).
+	if not button or InCombatLockdown() then return end
+	button:Hide()
 end
 
 local function showButton(item)
@@ -182,8 +180,12 @@ local function showButton(item)
 		button:Hide()
 		button:HookScript("PostClick", function()
 			rememberUntil(time() + BUFF_SECONDS)
-			hideButton()
-			askLater()
+			-- This runs on the press and again on the release, and the item is
+			-- used on only one of them. Hiding on the press can lose the use.
+			C_Timer.After(0.5, function()
+				hideButton()
+				askLater()
+			end)
 		end)
 	end
 	local icon
@@ -192,13 +194,11 @@ local function showButton(item)
 	button.icon:SetTexture((icon and not secret(icon)) and icon or "Interface\\Icons\\INV_Misc_QuestionMark")
 	button:SetAttribute("item", "item:" .. item.id)
 	button.label:SetText("Use " .. item.name)
-	button:SetAlpha(1)
-	if button.EnableMouse then button:EnableMouse(true) end
 	button:Show()
 end
 
 -- Look again soon. The button cannot be shown or hidden during a fight.
-local function askLater()
+function askLater()
 	if ticker then return end
 	ticker = C_Timer.NewTimer(RETRY, function()
 		ticker = nil
@@ -225,7 +225,7 @@ end
 
 local ev = CreateFrame("Frame")
 for _, event in ipairs({
-	"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED",
+	"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED",
 	"UNIT_AURA", "BAG_UPDATE_DELAYED", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
 	"UNIT_SPELLCAST_SUCCEEDED",
 }) do
@@ -233,6 +233,7 @@ for _, event in ipairs({
 end
 ev:SetScript("OnEvent", function(_, event, unit, _, spellID)
 	if event == "UNIT_AURA" and unit ~= "player" then return end
+	if event == "PLAYER_REGEN_DISABLED" then hideButton() return end
 	if event == "UNIT_SPELLCAST_SUCCEEDED" then
 		if unit ~= "player" then return end
 		if not secret(spellID) and spellID == BUFF_SPELL then
