@@ -153,11 +153,14 @@ local function dawnRank(id, link)
 	return nil
 end
 
+-- Nil when slot 2 cannot be read. That is not an empty slot, and a swap
+-- then could replace a Seal the addon simply failed to see.
 local function wornRank()
 	local id = wornID(DAWN_SLOT)
 	local link = wornLink(DAWN_SLOT)
 	if id then return dawnRank(id, type(link) == "string" and link or nil) or 0 end
-	if type(link) ~= "string" or link == "" then return 0 end
+	if link == nil then return nil end
+	if link == "" then return 0 end
 	return dawnRank(itemID(link), link) or 0
 end
 
@@ -287,7 +290,9 @@ local function findDawn()
 			best = { link = other, rank = rank, fromOther = true }
 		end
 	end
-	if best and best.rank > wornRank() then return best end
+	local worn = wornRank()
+	if worn == nil then return nil end
+	if best and best.rank > worn then return best end
 	return nil
 end
 
@@ -298,7 +303,10 @@ end
 local function seeMonster()
 	if not on() then return end
 	-- A Commission in slot 2 still leaves work to do while a Seal or Rune waits.
-	if wornRank() >= 2 then
+	-- An unreadable slot is left alone, so a Seal already on is not swapped away.
+	local rank = wornRank()
+	if rank == nil then return end
+	if rank >= 2 then
 		pending = false
 		return
 	end
@@ -404,6 +412,9 @@ end
 
 local function equipDawn()
 	if combat() or cursorFull() or mountOwns() then return false end
+	local rank = wornRank()
+	if rank == nil then return false end
+	if rank >= 2 then return true end
 	local item = findDawn()
 	if not item then
 		-- Nothing better to put on. With no trinket at all, keep waiting in

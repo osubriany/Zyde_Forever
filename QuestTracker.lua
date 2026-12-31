@@ -11,7 +11,7 @@
 -- Left-click a quest to open the map, right-click to open the quest log.
 -- A fight uses a click cover that presses the game's own map and quest log
 -- buttons, because the quest row cannot open those then. The list still
--- shows and scrolls during a fight, including after a reload. Shift-click
+-- shows and scrolls during a fight, including in a dungeon and after a reload. Shift-click
 -- pastes the quest into chat. A quest that needs an item from your bags
 -- gets that item on the row: click it to use it, including during a fight.
 -- Shift-drag the title to move.
@@ -366,27 +366,57 @@ bar:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.45)
 bar:SetWidth(2)
 bar:Hide()
 
-local function maxScroll() return math.max(0, content:GetHeight() - scroll:GetHeight()) end
+-- Sizes and the scroll offset can be secret in a dungeon fight. Keep the
+-- last plain numbers so the bar and the wheel still have something to use.
+local lastView, lastList, lastPos = 1, 1, 0
+local function plainNum(v)
+	if isSecret(v) or type(v) ~= "number" then return nil end
+	return v
+end
+local function rememberScroll()
+	local view = plainNum(scroll:GetHeight())
+	local list = plainNum(content:GetHeight())
+	local pos = plainNum(scroll:GetVerticalScroll())
+	if view then lastView = view end
+	if list then lastList = list end
+	if pos then lastPos = pos end
+end
+local function maxScroll()
+	rememberScroll()
+	return math.max(0, lastList - lastView)
+end
 local function updateBar()
-	local view, total = scroll:GetHeight(), content:GetHeight()
+	rememberScroll()
+	local view, total = lastView, lastList
 	if total <= view + 1 then bar:Hide() return end
+	local span = maxScroll()
+	if span <= 0 then bar:Hide() return end
 	local h = math.max(16, view * view / total)
-	local pos = (view - h) * (scroll:GetVerticalScroll() / maxScroll())
+	local pos = (view - h) * (lastPos / span)
 	bar:ClearAllPoints()
 	bar:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -1, -pos)
 	bar:SetHeight(h)
 	bar:Show()
 end
 local placeShownItems -- (the use buttons sit above the list; scrolling moves them with it)
+local function fightLocked()
+	local locked = InCombatLockdown()
+	if isSecret(locked) then return true end
+	return locked and true or false
+end
 local function scrollTo(v)
-	scroll:SetVerticalScroll(math.max(0, math.min(maxScroll(), v)))
+	local n = plainNum(v)
+	if n then scroll:SetVerticalScroll(math.max(0, math.min(maxScroll(), n))) end
+	rememberScroll()
 	updateBar()
 	if placeShownItems then placeShownItems() end
 end
 scroll:EnableMouse(true)
 scroll:EnableMouseWheel(true)
 scroll:SetScript("OnMouseWheel", function(_, delta)
-	scrollTo(scroll:GetVerticalScroll() - delta * 40)
+	local step = plainNum(delta) or 0
+	rememberScroll()
+	scrollTo(lastPos - step * 40)
 end)
 -- Rows, covers, and item buttons sit on top of the list, so the wheel has
 -- to be passed back to the scroll frame.
@@ -483,6 +513,8 @@ local function headRow(i)
 	h:SetScript("OnClick", function(self) setFold(self.key, not folded(self.key)) refresh() end)
 	h:EnableMouseWheel(true)
 	h:SetScript("OnMouseWheel", passQuestWheel)
+	h.sort:EnableMouseWheel(true)
+	h.sort:SetScript("OnMouseWheel", passQuestWheel)
 	heads[i] = h
 	return h
 end
@@ -856,9 +888,11 @@ local function questClickTakesMouse()
 end
 local function rowInView(r)
 	if not (r and r:IsShown() and frame:IsVisible()) then return false end
-	local top, bottom = r:GetTop(), r:GetBottom()
-	local viewTop, viewBottom = scroll:GetTop(), scroll:GetBottom()
-	if not (top and bottom and viewTop and viewBottom) then return false end
+	local top, bottom = plain(r:GetTop()), plain(r:GetBottom())
+	local viewTop, viewBottom = plain(scroll:GetTop()), plain(scroll:GetBottom())
+	-- A dungeon fight can hide these positions. Leave the cover on so the
+	-- wheel and the click still reach it.
+	if not (top and bottom and viewTop and viewBottom) then return true end
 	return top > viewBottom and bottom < viewTop
 end
 local function setQuestClickMouse()
@@ -1016,7 +1050,7 @@ end
 -- words change. A reload during a fight has no buttons yet, and the list
 -- can still be built and shown.
 local function layoutLocked()
-	if not InCombatLockdown() then return false end
+	if not fightLocked() then return false end
 	if frame.IsProtected and frame:IsProtected() then return true end
 	for _, r in ipairs(rows) do
 		if r.click or r.item then return true end

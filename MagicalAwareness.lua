@@ -11,9 +11,35 @@ local ITEMS = {
 	{ id = 275730, name = "Arcane Censer" },
 }
 local RETRY = 5
+local BUFF_SECONDS = 2 * 60 * 60
 
 local button, ticker
 local refresh
+
+local function savedUntil()
+	local t = ZydeForeverDB and ZydeForeverDB.magicalAwarenessUntil
+	if type(t) == "number" then return t end
+	return 0
+end
+
+local function rememberUntil(untilTime)
+	if type(untilTime) ~= "number" then return end
+	ZydeForeverDB = ZydeForeverDB or {}
+	ZydeForeverDB.magicalAwarenessUntil = untilTime
+end
+
+local function rememberSeen(aura)
+	local left = BUFF_SECONDS
+	local exp = aura and aura.expirationTime
+	if type(exp) == "number" and not (ns.isSecret and ns.isSecret(exp)) and exp > 0 then
+		left = exp - GetTime()
+	end
+	if left > 0 then rememberUntil(time() + left) end
+end
+
+local function remembered()
+	return savedUntil() > time()
+end
 
 local function on()
 	return ns.F and ns.F("magicalAwareness") and true or false
@@ -33,25 +59,67 @@ local function levelOK()
 	return not secret(level) and level == 60
 end
 
+local function auraMatches(aura)
+	if type(aura) ~= "table" then return false end
+	if secret(aura) then return false end
+	local id = aura.spellId or aura.spellID
+	if not secret(id) and id == BUFF_SPELL then return true end
+	local name = aura.name
+	return not secret(name) and name == BUFF_NAME
+end
+
+local function inDungeon()
+	if not IsInInstance then return false end
+	local inside, kind = IsInInstance()
+	if secret(inside) or secret(kind) then return true end
+	return inside and (kind == "party" or kind == "raid" or kind == "scenario")
+end
+
 -- true when the buff is on, false when it is missing, nil when it can't be read.
+-- A dungeon can hide the buff from the addon while it is still on you.
 local function buffUp()
 	if C_UnitAuras and C_UnitAuras.GetPlayerAuraBySpellID then
 		local aura = safe(C_UnitAuras.GetPlayerAuraBySpellID, BUFF_SPELL)
-		if type(aura) == "table" then return true end
+		if auraMatches(aura) or (type(aura) == "table" and not secret(aura)) then
+			rememberSeen(aura)
+			return true
+		end
 	end
 	if C_UnitAuras and C_UnitAuras.GetAuraDataBySpellName then
 		local aura = safe(C_UnitAuras.GetAuraDataBySpellName, "player", BUFF_NAME, "HELPFUL")
-		if type(aura) == "table" then return true end
+		if type(aura) == "table" and not secret(aura) then
+			rememberSeen(aura)
+			return true
+		end
+	end
+	local buffs = ns.PlayerBuffs and ns.PlayerBuffs()
+	if buffs then
+		for _, aura in ipairs(buffs.list) do
+			if auraMatches(aura) then
+				rememberSeen(aura)
+				return true
+			end
+		end
+		if buffs.hidden then return remembered() and true or nil end
 	end
 	-- Older aura read, in case the client lacks the calls above.
 	if UnitBuff then
 		for i = 1, 40 do
 			local name = safe(UnitBuff, "player", i)
 			if name == nil then break end
-			if not secret(name) and name == BUFF_NAME then return true end
+			if not secret(name) and name == BUFF_NAME then
+				rememberSeen(nil)
+				return true
+			end
 		end
 	end
-	if InCombatLockdown and InCombatLockdown() then return nil end
+	if (InCombatLockdown and InCombatLockdown()) or inDungeon() then
+		return remembered() and true or nil
+	end
+	if remembered() then
+		-- The list was readable and the buff was not on it.
+		rememberUntil(0)
+	end
 	return false
 end
 
@@ -83,7 +151,12 @@ local function busy()
 end
 
 local function hideButton()
-	if button and button:IsShown() and not InCombatLockdown() then button:Hide() end
+	if not button then return end
+	-- A fight cannot hide this button, because using the item has to stay
+	-- clickable. Fading it out still takes it off the screen.
+	button:SetAlpha(0)
+	if button.EnableMouse then pcall(button.EnableMouse, button, false) end
+	if not InCombatLockdown() then button:Hide() end
 end
 
 local function showButton(item)
@@ -107,6 +180,11 @@ local function showButton(item)
 		button.label:SetPoint("RIGHT", -6, 0)
 		button.label:SetJustifyH("LEFT")
 		button:Hide()
+		button:HookScript("PostClick", function()
+			rememberUntil(time() + BUFF_SECONDS)
+			hideButton()
+			askLater()
+		end)
 	end
 	local icon
 	if C_Item and C_Item.GetItemIconByID then icon = safe(C_Item.GetItemIconByID, item.id) end
@@ -114,6 +192,8 @@ local function showButton(item)
 	button.icon:SetTexture((icon and not secret(icon)) and icon or "Interface\\Icons\\INV_Misc_QuestionMark")
 	button:SetAttribute("item", "item:" .. item.id)
 	button.label:SetText("Use " .. item.name)
+	button:SetAlpha(1)
+	if button.EnableMouse then button:EnableMouse(true) end
 	button:Show()
 end
 
@@ -130,7 +210,9 @@ refresh = function()
 	if not on() or not levelOK() then hideButton() return end
 	local up = buffUp()
 	if up ~= false then
-		if up then hideButton() end
+		-- Unknown in a dungeon or a fight: take the button down. A hidden
+		-- buff looks the same as a missing one, and the button was staying up.
+		if up or remembered() or inDungeon() or InCombatLockdown() then hideButton() end
 		return
 	end
 	local item = carried()
@@ -145,11 +227,20 @@ local ev = CreateFrame("Frame")
 for _, event in ipairs({
 	"PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_LEVEL_UP", "PLAYER_REGEN_ENABLED",
 	"UNIT_AURA", "BAG_UPDATE_DELAYED", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
+	"UNIT_SPELLCAST_SUCCEEDED",
 }) do
 	pcall(ev.RegisterEvent, ev, event)
 end
-ev:SetScript("OnEvent", function(_, event, unit)
+ev:SetScript("OnEvent", function(_, event, unit, _, spellID)
 	if event == "UNIT_AURA" and unit ~= "player" then return end
+	if event == "UNIT_SPELLCAST_SUCCEEDED" then
+		if unit ~= "player" then return end
+		if not secret(spellID) and spellID == BUFF_SPELL then
+			rememberUntil(time() + BUFF_SECONDS)
+			hideButton()
+		end
+		return
+	end
 	if event == "UNIT_AURA" and buffUp() then
 		hideButton()
 		return

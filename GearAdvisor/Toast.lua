@@ -13,6 +13,19 @@ local equipByName = (C_Item and C_Item.EquipItemByName) or EquipItemByName
 local function inCombat() return InCombatLockdown and InCombatLockdown() end
 local function enabled() return ns.db and ns.db.toast end
 
+-- Seal, Rune, and the Commission stay on while the Argent Dawn option is on.
+-- A scored upgrade such as Mark of the Chosen must not replace them.
+local DAWN_TRINKET = { [13209] = true, [19812] = true, [12846] = true }
+local function dawnSlot(slot)
+	if slot ~= 13 and slot ~= 14 then return false end
+	local features = ZydeForeverDB and ZydeForeverDB.features
+	if not (features and features.argentDawn) then return false end
+	if not GetInventoryItemID then return false end
+	local id = GetInventoryItemID("player", slot)
+	if ns.isSecret and ns.isSecret(id) then return true end
+	return DAWN_TRINKET[id] == true
+end
+
 -- The Naked set puts your real gear in the bags, so every piece looks like
 -- an upgrade. Leave those popups alone until that set comes off.
 local function nakedSetOn()
@@ -201,6 +214,7 @@ end
 
 local function doEquip()
 	if not current then return end
+	if dawnSlot(current.slot) then Toast.hide() return end
 	local link = current.link
 	-- Equip the copy in your bags, into the slot the score picked (the right ring or trinket slot).
 	-- Going by bag slot matters when you already wear an identical copy: equipping by name could
@@ -254,7 +268,7 @@ local function scan()
 		local link = info.hyperlink
 		if link and not offered[link] and not waiting[link] and not declined()[itemKey(link)] and ns.Stats.isGear(link) then
 			local ok, r = pcall(ns.Score.compare, link)
-			if ok and r and r.kind == "upgrade" then waiting[link] = true found = true end
+			if ok and r and r.kind == "upgrade" and not dawnSlot(r.slot) then waiting[link] = true found = true end
 			if ok and r and r.kind == "loading" then retry = true end -- data not in yet: look again
 		end
 	end
@@ -273,7 +287,7 @@ function Toast.showNext()
 	for link in pairs(waiting) do
 		local ok, r = false, nil
 		if inBags[link] then ok, r = pcall(ns.Score.compare, link) end -- ("x and f()" would keep only ok)
-		if ok and r and r.kind == "upgrade" then
+		if ok and r and r.kind == "upgrade" and not dawnSlot(r.slot) then
 			if not bestR or r.pct > bestR.pct then best, bestR = link, r end
 		elseif not (ok and r and r.kind == "loading") then
 			waiting[link] = nil -- gone, or no longer an upgrade
