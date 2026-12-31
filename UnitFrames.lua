@@ -194,7 +194,10 @@ end
 local function updatePvP(f)
 	local b = f.pvp
 	if not b then return end
-	if not f:IsShown() or not UnitExists(f.unit) then b:Hide() return end
+	-- IsShown stays true when a parent is hidden. Party frames hide with their
+	-- holder in a raid or arena, and this badge lives on UIParent, so it has to
+	-- follow IsVisible or it stays on screen where the party frame was.
+	if not f:IsVisible() or not UnitExists(f.unit) then b:Hide() return end
 	local unit = f.unit
 	local ffa = UnitIsPVPFreeForAll and plain(safe(UnitIsPVPFreeForAll, unit))
 	local flagged = plain(safe(UnitIsPVP, unit))
@@ -731,9 +734,14 @@ local function updateClassEdge(f)
 	end
 end
 
+local updateTargetThreat
+
 local function updateAll(f, snap)
 	if not f.unit or not f.hp then return end
-	if unlocked and not UnitExists(f.unit) then return end
+	if unlocked and not UnitExists(f.unit) then
+		if f.unit == "target" then updateTargetThreat() end
+		return
+	end
 	updateHealth(f, snap)
 	updatePower(f, snap)
 	updateName(f)
@@ -743,6 +751,7 @@ local function updateAll(f, snap)
 	updateClassEdge(f)
 	updatePvP(f)
 	if f.skinUpdate then f.skinUpdate(f) end -- (portrait, ring and level badge)
+	if f.unit == "target" then updateTargetThreat() end
 end
 
 ---------------------------------------------------------------------------
@@ -815,6 +824,99 @@ target.name:SetWordWrap(false)
 target.classEdge = ns.newEdges(target, "OVERLAY", 7)
 ns.placeEdges(target.classEdge, target, -3, 1)
 for _, t in ipairs(target.classEdge) do t:Hide() end
+
+-- Your threat percent, just above the target portrait. The number and the
+-- % are separate: a hidden percent can be drawn, and cannot be joined to "%".
+local targetThreat = CreateFrame("Frame", nil, target)
+targetThreat:SetSize(52, 16)
+targetThreat:SetFrameLevel(target:GetFrameLevel() + 30)
+targetThreat:Hide()
+target.threatNum = makeText(targetThreat, 14)
+target.threatNum:SetPoint("CENTER", targetThreat, "CENTER", -5, 0)
+target.threatPct = makeText(targetThreat, 12)
+target.threatPct:SetPoint("LEFT", target.threatNum, "RIGHT", 0, 0)
+target.threatPct:SetText("%")
+local threatElapsed = 0
+target:HookScript("OnUpdate", function(_, dt)
+	threatElapsed = threatElapsed + dt
+	if threatElapsed < 0.2 then return end
+	threatElapsed = 0
+	if target:IsShown() then updateTargetThreat() end
+end)
+
+local THREAT_COLOR = {
+	[0] = { 0.25, 0.8, 0.3 },
+	[1] = { 0.95, 0.85, 0.2 },
+	[2] = { 1, 0.55, 0.1 },
+	[3] = { 0.85, 0.15, 0.12 },
+}
+
+local function placeTargetThreat()
+	targetThreat:ClearAllPoints()
+	if target.portrait then
+		targetThreat:SetPoint("BOTTOM", target.portrait, "TOP", 0, 2)
+	else
+		targetThreat:SetPoint("BOTTOMRIGHT", target, "TOPRIGHT", -2, 4)
+	end
+end
+
+-- Your percent on the target. A hidden one is returned as-is so it can be drawn.
+-- While you hold the mob the percent is often left out, which means 100.
+local function targetThreatNumber()
+	if not UnitDetailedThreatSituation then return nil end
+	local tanking, status, scaled, raw = safe(UnitDetailedThreatSituation, "player", "target")
+	if isSecret(scaled) then return scaled end
+	if type(scaled) == "number" then return scaled end
+	if isSecret(raw) then return raw end
+	if type(raw) == "number" then return raw end
+	if isSecret(tanking) or isSecret(status) then return nil end
+	if tanking == true or status == 2 or status == 3 then return 100 end
+	return nil
+end
+
+function updateTargetThreat()
+	if UF.disabled or not target:IsShown() or not UnitExists("target") or isDead("target") then
+		targetThreat:Hide()
+		return
+	end
+	local canAttack = safe(UnitCanAttack, "player", "target")
+	if not isSecret(canAttack) and not canAttack then
+		targetThreat:Hide()
+		return
+	end
+	local n = targetThreatNumber()
+	if n == nil then
+		targetThreat:Hide()
+		return
+	end
+	local status = UnitThreatSituation and plain(UnitThreatSituation("player", "target"))
+	local c = status and THREAT_COLOR[status]
+	if c then
+		target.threatNum:SetTextColor(c[1], c[2], c[3])
+		target.threatPct:SetTextColor(c[1], c[2], c[3])
+	else
+		target.threatNum:SetTextColor(1, 1, 1)
+		target.threatPct:SetTextColor(1, 1, 1)
+	end
+	if isSecret(n) then
+		if C_StringUtil and C_StringUtil.RoundToNearestString then
+			local s = safe(C_StringUtil.RoundToNearestString, n)
+			if isSecret(s) or type(s) == "string" or type(s) == "number" then
+				target.threatNum:SetText(s)
+			else
+				target.threatNum:SetText(n)
+			end
+		else
+			target.threatNum:SetText(n)
+		end
+	elseif type(n) == "number" then
+		target.threatNum:SetText(tostring(math.floor(n + 0.5)))
+	else
+		targetThreat:Hide()
+		return
+	end
+	targetThreat:Show()
+end
 
 ---------------------------------------------------------------------------
 -- Target cast bar: just under the target frame, only while it casts.
@@ -1502,6 +1604,14 @@ for i = 1, 4 do
 	f.ptext:SetPoint("RIGHT", f.power, "RIGHT", -4, 0)
 	party[i] = f
 end
+partyHolder:HookScript("OnHide", function()
+	for i = 1, 4 do
+		if party[i].pvp then party[i].pvp:Hide() end
+	end
+end)
+partyHolder:HookScript("OnShow", function()
+	for i = 1, 4 do updatePvP(party[i]) end
+end)
 
 player:SetMovable(true)
 target:SetMovable(true)
@@ -2401,6 +2511,7 @@ for _, e in ipairs({
 	"UNIT_PET", "UNIT_HAPPINESS", "PET_UI_UPDATE", "UNIT_AURA", "UNIT_PET_EXPERIENCE", "UNIT_TARGET",
 	"RAID_TARGET_UPDATE", "PARTY_LEADER_CHANGED", "PARTY_LOOT_METHOD_CHANGED", "PLAYER_ROLES_ASSIGNED",
 	"UNIT_PORTRAIT_UPDATE", "UNIT_MODEL_CHANGED",
+	"UNIT_THREAT_SITUATION_UPDATE", "UNIT_THREAT_LIST_UPDATE",
 }) do
 	pcall(ev.RegisterEvent, ev, e) -- some events don't exist on every client
 end
@@ -2477,6 +2588,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		if not ns.F("unitFrames") then disableUnitFrames() return end
 		UF.styleAtLoad = UF.GetStyle() -- (the /zyde window asks for a reload when it changes)
 		UF.applySkin(UF.styleAtLoad)
+		placeTargetThreat()
 		placeAll()
 		applyTot()
 		buildRaid()
@@ -2505,6 +2617,7 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		C_Timer.After(0.5, updateResting)
 	elseif event == "PLAYER_TARGET_CHANGED" then
 		updateAll(target, true)
+		updateTargetThreat()
 		updateAll(tot, true)
 		updateTargetDebuffs()
 		updateCast()
@@ -2525,6 +2638,8 @@ ev:SetScript("OnEvent", function(_, event, unit)
 		buildRaid()
 		hideBlizzardUnitFrames()
 		updateRaid(true)
+	elseif event == "UNIT_THREAT_SITUATION_UPDATE" or event == "UNIT_THREAT_LIST_UPDATE" then
+		updateTargetThreat()
 	elseif event == "UNIT_TARGET" then
 		if unit == "target" then updateAll(tot, true) end
 	elseif unit then
@@ -2548,6 +2663,7 @@ if C_Timer and C_Timer.NewTicker then
 		if pet:IsShown() and UnitExists("pet") and not unlocked then updateName(pet) updatePetXP() end
 		if player.combatOverlay then UF.UpdateCombat() end
 		if player.pvp and not UF.disabled then updatePvP(player) end
+		if not UF.disabled then updateTargetThreat() end
 	end)
 end
 

@@ -159,12 +159,13 @@ end
 
 -- Is map `m` (or a map inside it) the zone?
 local function inZone(zoneMap)
-	local m = C_Map.GetBestMapForUnit("player")
+	local m = ns.playerMap and ns.playerMap()
 	local guard = 0
 	while m and guard < 6 do
 		if m == zoneMap then return true end
 		local info = C_Map.GetMapInfo(m)
 		m = info and info.parentMapID
+		if ns.isSecret(m) then return false end
 		guard = guard + 1
 	end
 	return false
@@ -189,10 +190,12 @@ end
 -- Is `m` the zone, or a map inside it?
 local function within(m, zoneMap)
 	local guard = 0
+	if ns.isSecret(m) then return false end
 	while m and guard < 6 do
 		if m == zoneMap then return true end
 		local info = C_Map.GetMapInfo(m)
 		m = info and info.parentMapID
+		if ns.isSecret(m) then return false end
 		guard = guard + 1
 	end
 	return false
@@ -250,7 +253,7 @@ local function candidates(dest)
 		end
 	else
 		-- your zone (a city counts as the zone it's in)
-		local mine = C_Map.GetBestMapForUnit("player")
+		local mine = ns.playerMap and ns.playerMap()
 		local info = mine and isCity[mine] and C_Map.GetMapInfo(mine)
 		if info and info.parentMapID then mine = info.parentMapID end
 		local mineNames = {}
@@ -385,9 +388,11 @@ end
 
 local function arrivedAt(dest)
 	if dest.kind == "zone" then return inZone(dest.map) end
-	local _, t = IsInInstance()
+	local t = ns.instanceType()
 	if dest.kind == "dungeon" and (t == "party" or t == "raid") then
-		return key((GetInstanceInfo())) == key(dest.name)
+		local name = GetInstanceInfo()
+		if ns.isSecret(name) or type(name) ~= "string" then return false end
+		return key(name) == key(dest.name)
 	end
 	local here = ns.Geo.PlayerPoint()
 	for _, c in ipairs(candidates(dest)) do
@@ -460,7 +465,7 @@ end
 local lastOutside, lastOutsideAt -- where you were just before a loading screen (dungeon entrances)
 C_Timer.NewTicker(2, function()
 	if not ns.active then return end
-	local _, t = IsInInstance()
+	local t = ns.instanceType()
 	if t == "none" and not (UnitOnTaxi and UnitOnTaxi("player")) then
 		local p = ns.Geo.PlayerPoint()
 		if p and p.map and p.x then lastOutside, lastOutsideAt = p, GetTime() end
@@ -479,9 +484,10 @@ local ev = CreateFrame("Frame")
 ev:RegisterEvent("PLAYER_ENTERING_WORLD")
 ev:SetScript("OnEvent", function()
 	if not (ns.active and ns.db) then return end
-	local _, t = IsInInstance()
+	local t = ns.instanceType()
 	if not (t == "party" or t == "raid") then return end
 	local name = GetInstanceInfo()
+	if ns.isSecret(name) or type(name) ~= "string" then return end
 	local o, at = lastOutside, lastOutsideAt
 	if not (name and o and at and GetTime() - at <= 12) then return end
 	local k = key(name)

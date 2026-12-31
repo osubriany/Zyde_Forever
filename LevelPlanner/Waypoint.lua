@@ -92,7 +92,7 @@ end
 ----------------------------------------------------------------------------------------
 local function corpsePoint()
 	if not (C_DeathInfo and C_DeathInfo.GetCorpseMapPosition) then return nil end
-	local map = C_Map.GetBestMapForUnit("player")
+	local map = ns.playerMap and ns.playerMap()
 	-- the corpse may be in the zone you are in, or (after a far graveyard) further up the map tree
 	local guard = 0
 	while map and guard < 4 do
@@ -110,6 +110,7 @@ local function corpsePoint()
 		end
 		local mi = C_Map.GetMapInfo(map)
 		map = mi and mi.parentMapID
+		if ns.isSecret(map) or (map and type(map) ~= "number") then return nil end
 		guard = guard + 1
 	end
 	return nil

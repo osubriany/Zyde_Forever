@@ -19,7 +19,6 @@ Quality of life for the current Forever client: messages, bags and the bank, tra
 - Chat tabs take clicks. The input box sits behind the tab row while you are not typing.
 - The loot window closes once the corpse is empty, including after fast loot. A bind confirmation still leaves the window up.
 - A roll toast goes away once that item has been handed out, instead of waiting out the timer.
-- Loose-mob rows take a click whether the mob is loose or not. Each row keeps a solid plate so the click lands.
 - The tank threat list stays up and updates during a fight. Rows stay ordinary frames, and a mob that is not fighting yet is dimmed.
 - Bag and bank counts skip a read while item ids are hidden. The last good count stays, and the bags are read again after the fight and after loot.
 - The farm tracker redraws after loot and after a fight. Ctrl-click in your bags still previews the item. With the pick list open, a normal click adds the item.

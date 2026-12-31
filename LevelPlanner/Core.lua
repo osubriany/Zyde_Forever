@@ -27,6 +27,53 @@ function ns.isSecret(v)
 	return type(issecretvalue) == "function" and issecretvalue(v) or false
 end
 
+-- A battleground hides the instance type. Comparing that hidden value is a Lua error.
+function ns.instanceType()
+	if not IsInInstance then return nil end
+	local inside, t = IsInInstance()
+	if ns.isSecret(inside) or ns.isSecret(t) or type(t) ~= "string" then return nil end
+	return t
+end
+
+-- Dungeons, raids, battlegrounds and arenas. The planner waits until you leave.
+-- A battleground can hide IsInInstance, so a hidden read counts as held too.
+function ns.planHeld()
+	if IsInInstance then
+		local inside, t = IsInInstance()
+		if ns.isSecret(inside) then return true end
+		if inside then
+			if ns.isSecret(t) or type(t) ~= "string" then return true end
+			if t == "party" or t == "raid" or t == "pvp" or t == "arena" then return true end
+		end
+	end
+	if UnitInBattleground then
+		local ok, n = pcall(UnitInBattleground, "player")
+		if ok and not ns.isSecret(n) and n ~= nil then return true end
+	end
+	if C_PvP and C_PvP.IsArena then
+		local ok, arena = pcall(C_PvP.IsArena)
+		if ok and not ns.isSecret(arena) and arena then return true end
+	end
+	return false
+end
+
+-- A battleground can hide the player map. Passing that hidden id on is a Lua error.
+function ns.playerMap()
+	if not (C_Map and C_Map.GetBestMapForUnit) then return nil end
+	local map = C_Map.GetBestMapForUnit("player")
+	if ns.isSecret(map) or type(map) ~= "number" then return nil end
+	return map
+end
+
+-- Item counts can be secret in a battleground. Comparing that hidden number is a Lua error.
+function ns.itemCount(id)
+	local fn = (C_Item and C_Item.GetItemCount) or GetItemCount
+	if not fn or not id then return 0 end
+	local n = fn(id)
+	if ns.isSecret(n) or type(n) ~= "number" then return 0 end
+	return n
+end
+
 -- Calls fn safely. Returns its results, or nil if it errored (the error is shown in debug mode).
 function ns.safe(fn, ...)
 	if type(fn) ~= "function" then return nil end
@@ -249,8 +296,7 @@ function ns.JobWaitReason()
 	if not job then return nil end
 	if UnitOnTaxi("player") then return "until you land" end
 	if InCombatLockdown() then return "after combat" end
-	local _, instanceType = IsInInstance()
-	if instanceType == "party" or instanceType == "raid" then return "until you leave the dungeon" end
+	if ns.planHeld() then return "until you leave the instance" end
 	return nil
 end
 
@@ -279,8 +325,7 @@ runner:SetScript("OnUpdate", function(self, elapsed)
 	if not job then self:Hide() self.lastSlice = nil return end
 	-- (no slice this frame: the next frame's time is all the game's own)
 	if InCombatLockdown() or UnitOnTaxi("player") then self.lastSlice = nil return end -- no planning work during fights or flights
-	local _, instanceType = IsInInstance()
-	if instanceType == "party" or instanceType == "raid" then self.lastSlice = nil return end -- the plan waits until you leave the dungeon
+	if ns.planHeld() then self.lastSlice = nil return end -- the plan waits until you leave the instance
 	jobSeconds = jobSeconds + (elapsed or 0)
 	local limit = ns.cfg.planTimeoutSeconds or 45
 	if jobName == "plan" and jobSeconds > limit and not (ns.quickPlanUntil and GetTime() < ns.quickPlanUntil) then
@@ -332,6 +377,10 @@ local pendingRescan, timerQueued = false, false
 local function startWork()
 	timerQueued = false
 	if not ns.ready then return end
+	if ns.planHeld() then
+		if ns.StepList then ns.StepList.SetPlanning(false) end
+		return
+	end
 	if ns.JobRunning() then
 		-- try again shortly; the running job finishes first
 		timerQueued = true
@@ -444,8 +493,7 @@ end
 local function busy()
 	if not ns.ready or ns.JobRunning() or timerQueued then return true end
 	if InCombatLockdown() or UnitOnTaxi("player") or UnitIsDeadOrGhost("player") then return true end
-	local _, t = IsInInstance()
-	return t == "party" or t == "raid"
+	return ns.planHeld()
 end
 
 local function checkTrail()
@@ -668,9 +716,8 @@ events:SetScript("OnEvent", function(self, event, arg1, arg2)
 			ns.RequestReplan(false)
 		end
 		-- you looted an item a quest needed (Stops.lua: stop.srcItem): its "get it" step is done
-		local count = (C_Item and C_Item.GetItemCount) or GetItemCount
 		for _, s in ipairs(ns.plan and ns.plan.stops or {}) do
-			if s.srcItem and count and (count(s.srcItem) or 0) > 0 then
+			if s.srcItem and ns.itemCount(s.srcItem) > 0 then
 				ns.RequestReplan(true)
 				break
 			end

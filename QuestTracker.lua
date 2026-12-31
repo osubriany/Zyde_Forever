@@ -8,11 +8,13 @@
 -- Dims in combat.
 -- "Nearest" uses Questie's locations of the mobs, objects and turn-in NPCs
 -- (falls back to the quest log's zone headings without Questie).
--- Click a quest to follow it (like the game's own "..." button: map
--- highlight); right-click opens it in the quest log. Shift-click pastes
--- the quest into chat. A quest that needs an item from your bags gets that
--- item on the row: click it to use it, including during a fight. Shift-drag
--- the title to move.
+-- Left-click a quest to open the map, right-click to open the quest log.
+-- A fight uses a click cover that presses the game's own map and quest log
+-- buttons, because the quest row cannot open those then. The list still
+-- shows and scrolls during a fight, including in a dungeon and after a reload. Shift-click
+-- pastes the quest into chat. A quest that needs an item from your bags
+-- gets that item on the row: click it to use it, including during a fight.
+-- Shift-drag the title to move.
 
 local ADDON, ns = ...
 
@@ -293,7 +295,7 @@ end)
 title:SetScript("OnEnter", function(self)
 	GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 	GameTooltip:AddLine("Quests")
-	GameTooltip:AddLine("Click a quest to follow it, right-click to open it. Click a group heading to fold it.", 1, 1, 1, true)
+	GameTooltip:AddLine("Click a quest to open the map, right-click to open the quest log. Click a group heading to fold it.", 1, 1, 1, true)
 	GameTooltip:AddLine("Shift-drag here to move the tracker.", 0.7, 0.7, 0.7, true)
 	GameTooltip:AddLine("Mouse wheel over the list scrolls it when it's too long for the screen.", 0.7, 0.7, 0.7, true)
 	GameTooltip:Show()
@@ -364,29 +366,66 @@ bar:SetColorTexture(GOLD[1], GOLD[2], GOLD[3], 0.45)
 bar:SetWidth(2)
 bar:Hide()
 
-local function maxScroll() return math.max(0, content:GetHeight() - scroll:GetHeight()) end
+-- Sizes and the scroll offset can be secret in a dungeon fight. Keep the
+-- last plain numbers so the bar and the wheel still have something to use.
+local lastView, lastList, lastPos = 1, 1, 0
+local function plainNum(v)
+	if isSecret(v) or type(v) ~= "number" then return nil end
+	return v
+end
+local function rememberScroll()
+	local view = plainNum(scroll:GetHeight())
+	local list = plainNum(content:GetHeight())
+	local pos = plainNum(scroll:GetVerticalScroll())
+	if view then lastView = view end
+	if list then lastList = list end
+	if pos then lastPos = pos end
+end
+local function maxScroll()
+	rememberScroll()
+	return math.max(0, lastList - lastView)
+end
 local function updateBar()
-	local view, total = scroll:GetHeight(), content:GetHeight()
+	rememberScroll()
+	local view, total = lastView, lastList
 	if total <= view + 1 then bar:Hide() return end
+	local span = maxScroll()
+	if span <= 0 then bar:Hide() return end
 	local h = math.max(16, view * view / total)
-	local pos = (view - h) * (scroll:GetVerticalScroll() / maxScroll())
+	local pos = (view - h) * (lastPos / span)
 	bar:ClearAllPoints()
 	bar:SetPoint("TOPRIGHT", scroll, "TOPRIGHT", -1, -pos)
 	bar:SetHeight(h)
 	bar:Show()
 end
 local placeShownItems -- (the use buttons sit above the list; scrolling moves them with it)
+local function fightLocked()
+	local locked = InCombatLockdown()
+	if isSecret(locked) then return true end
+	return locked and true or false
+end
 local function scrollTo(v)
-	scroll:SetVerticalScroll(math.max(0, math.min(maxScroll(), v)))
+	local n = plainNum(v)
+	if n then scroll:SetVerticalScroll(math.max(0, math.min(maxScroll(), n))) end
+	rememberScroll()
 	updateBar()
 	if placeShownItems then placeShownItems() end
 end
+scroll:EnableMouse(true)
 scroll:EnableMouseWheel(true)
 scroll:SetScript("OnMouseWheel", function(_, delta)
-	-- The item buttons are secure, so the list cannot scroll during a fight.
-	if InCombatLockdown() then return end
-	scrollTo(scroll:GetVerticalScroll() - delta * 40)
+	local step = plainNum(delta) or 0
+	rememberScroll()
+	scrollTo(lastPos - step * 40)
 end)
+-- Rows, covers, and item buttons sit on top of the list, so the wheel has
+-- to be passed back to the scroll frame.
+local function passQuestWheel(_, delta)
+	local wheel = scroll:GetScript("OnMouseWheel")
+	if wheel then wheel(scroll, delta) end
+end
+content:EnableMouseWheel(true)
+content:SetScript("OnMouseWheel", passQuestWheel)
 
 -- How tall the list may be: down to near the bottom of the screen, or less.
 local function viewLimit()
@@ -472,15 +511,17 @@ local function headRow(i)
 	h.text:SetJustifyH("LEFT")
 	h.text:SetWordWrap(false)
 	h:SetScript("OnClick", function(self) setFold(self.key, not folded(self.key)) refresh() end)
+	h:EnableMouseWheel(true)
+	h:SetScript("OnMouseWheel", passQuestWheel)
+	h.sort:EnableMouseWheel(true)
+	h.sort:SetScript("OnMouseWheel", passQuestWheel)
 	heads[i] = h
 	return h
 end
 
 ---------------------------------------------------------------------------
--- Clicking a quest does what the game's own "..." quest button does: it
--- makes that quest the one the game follows (highlighted on the map, and
--- shown by the game's navigation). Clicking it again lets go.
--- Right-click opens it in the quest log.
+-- Left-click opens the map. Right-click opens that quest in the quest log.
+-- During a fight a click cover does this, because the quest row cannot.
 ---------------------------------------------------------------------------
 local function trackedQuest()
 	local id = C_SuperTrack and C_SuperTrack.GetSuperTrackedQuestID and safe(C_SuperTrack.GetSuperTrackedQuestID)
@@ -619,21 +660,26 @@ local function questRow(i)
 	r:SetScript("OnClick", function(self, button)
 		local q = self.quest
 		if not q then return end
+		if IsShiftKeyDown() then linkQuest(q) return end
+		-- The click cover handles this when it is shown. This is the fallback
+		-- when the cover is not up. A fight blocks these calls.
+		if InCombatLockdown() then return end
 		if button == "RightButton" then openInLog(q)
-		elseif IsShiftKeyDown() then linkQuest(q)
-		else toggleTrack(q) end
+		elseif ToggleWorldMap then pcall(ToggleWorldMap) end
 	end)
 	r:SetScript("OnEnter", function(self)
 		self.title:SetAlpha(0.75)
 		GameTooltip:SetOwner(self, "ANCHOR_LEFT")
 		GameTooltip:AddLine(self.quest and self.quest.title or "Quest")
 		if self.quest and self.quest.elite then GameTooltip:AddLine("Elite quest: a group is suggested", 1, 0.82, 0) end
-		GameTooltip:AddLine("Click: follow this quest (map highlight). Click again to stop.", 1, 1, 1, true)
-		GameTooltip:AddLine("Shift-click: paste it into chat.", 1, 1, 1, true)
-		GameTooltip:AddLine("Right-click: open it in the quest log.", 0.7, 0.7, 0.7, true)
+		GameTooltip:AddLine("Click: open the map.", 1, 1, 1, true)
+		GameTooltip:AddLine("Right-click: open the quest log.", 1, 1, 1, true)
+		GameTooltip:AddLine("Shift-click: paste it into chat.", 0.7, 0.7, 0.7, true)
 		GameTooltip:Show()
 	end)
 	r:SetScript("OnLeave", function(self) self.title:SetAlpha(1) GameTooltip:Hide() end)
+	r:EnableMouseWheel(true)
+	r:SetScript("OnMouseWheel", passQuestWheel)
 	rows[i] = r
 	return r
 end
@@ -703,19 +749,21 @@ local function updateItemCooldown(b)
 	else b.cd:SetCooldown(0, 0) end
 end
 
--- Secure and owned by the screen, not the row. A button on the row never
--- receives the click: the quest line under it takes it, and this client
--- uses an item on the mouse press, not the release. The list cannot be
--- moved or scrolled during a fight, so the button stays on that quest.
+-- Secure, and parented to the scrolling list so the button stays on its
+-- quest when the list moves. A button parented to the quest row itself
+-- never receives the click: the row takes it. This client uses an item
+-- on the mouse press, not the release.
 local itemSerial = 0
 local function createQuestItem()
 	itemSerial = itemSerial + 1
-	local b = CreateFrame("Button", "ZydeForeverQuestItem" .. itemSerial, UIParent, "SecureActionButtonTemplate")
+	local b = CreateFrame("Button", "ZydeForeverQuestItem" .. itemSerial, content, "SecureActionButtonTemplate")
 	b:SetSize(22, 22)
 	b:SetFrameStrata("MEDIUM")
-	b:SetFrameLevel(40)
+	b:SetFrameLevel(60)
 	b:RegisterForClicks("LeftButtonDown")
 	b:EnableMouse(true)
+	b:EnableMouseWheel(true)
+	b:SetScript("OnMouseWheel", passQuestWheel)
 	if b.SetMouseClickEnabled then b:SetMouseClickEnabled(true) end
 	b:SetAttribute("type", "item")
 	b:SetAttribute("type1", "item")
@@ -759,9 +807,170 @@ local function createQuestItem()
 	return b
 end
 
--- The button is on the screen, not in the list, so the list's edges do not
--- clip it. It shows only while its row is in view: a row scrolled past the
--- top or bottom, or a hidden tracker, would leave a live button elsewhere.
+-- The button rides the scrolling list, so it stays on its quest. It shows
+-- only while its row is in view: a row scrolled past the top or bottom, or
+-- a hidden tracker, would leave a live button elsewhere.
+-- Secure click covers ride the list too. A click on one presses the game's
+-- own map or quest log button, which a fight allows. /run is blocked during
+-- a fight, and a hidden button ignores /click. Out of combat the cover lets
+-- the click through, so the row can open the map on the left and that quest
+-- in the log on the right.
+local clickSerial = 0
+local function mapClickButton()
+	local cluster = _G.MinimapCluster
+	local candidates = {
+		cluster and cluster.ZoneTextButton,
+		_G.MinimapZoneTextButton,
+		_G.WorldMapMicroButton,
+		_G.MiniMapWorldMapButton,
+	}
+	for _, btn in ipairs(candidates) do
+		if btn and btn.Click and btn.IsVisible and btn:IsVisible() then return btn end
+	end
+end
+-- Hide micro menu parks the quest log button under a hidden frame, and a
+-- click on that does nothing. Keep the button shown and invisible so a
+-- fight can still press it.
+local function questLogClickButton()
+	local btn = _G.QuestLogMicroButton
+	if not btn then return nil end
+	if btn:IsVisible() then return btn end
+	if InCombatLockdown() then return nil end
+	pcall(btn.SetParent, btn, UIParent)
+	pcall(btn.ClearAllPoints, btn)
+	pcall(btn.SetPoint, btn, "TOPLEFT", UIParent, "TOPLEFT", -120, 120)
+	pcall(btn.SetAlpha, btn, 0)
+	pcall(btn.EnableMouse, btn, false)
+	pcall(btn.Show, btn)
+	if btn:IsVisible() then return btn end
+end
+-- A named button can be pressed with /click LeftButton. The minimap map
+-- button often has no name, so that one is pressed by frame instead.
+local function armOneClick(b, suffix, btn)
+	b:SetAttribute("macrotext" .. suffix, nil)
+	b:SetAttribute("*macrotext" .. suffix, nil)
+	b:SetAttribute("clickbutton" .. suffix, nil)
+	b:SetAttribute("*clickbutton" .. suffix, nil)
+	if not btn then
+		b:SetAttribute("type" .. suffix, nil)
+		b:SetAttribute("*type" .. suffix, nil)
+		return
+	end
+	local name = btn.GetName and btn:GetName()
+	if type(name) == "string" and name ~= "" and not name:find("%s") then
+		local macro = "/click " .. name .. " LeftButton"
+		b:SetAttribute("type" .. suffix, "macro")
+		b:SetAttribute("*type" .. suffix, "macro")
+		b:SetAttribute("macrotext" .. suffix, macro)
+		b:SetAttribute("*macrotext" .. suffix, macro)
+	else
+		b:SetAttribute("type" .. suffix, "click")
+		b:SetAttribute("*type" .. suffix, "click")
+		b:SetAttribute("clickbutton" .. suffix, btn)
+		b:SetAttribute("*clickbutton" .. suffix, btn)
+	end
+end
+local function armQuestClick(b)
+	-- Run the press on release. The map and quest log buttons act on release.
+	b:SetAttribute("useOnKeyDown", false)
+	armOneClick(b, "1", mapClickButton())
+	armOneClick(b, "2", questLogClickButton())
+end
+local function fighting()
+	local locked = InCombatLockdown()
+	if isSecret(locked) then return true end
+	return locked and true or false
+end
+local function questClickTakesMouse()
+	local shift = IsShiftKeyDown()
+	if isSecret(shift) then shift = false end
+	return fighting() and not shift
+end
+local function rowInView(r)
+	if not (r and r:IsShown() and frame:IsVisible()) then return false end
+	local top, bottom = plain(r:GetTop()), plain(r:GetBottom())
+	local viewTop, viewBottom = plain(scroll:GetTop()), plain(scroll:GetBottom())
+	-- A dungeon fight can hide these positions. Leave the cover on so the
+	-- wheel and the click still reach it.
+	if not (top and bottom and viewTop and viewBottom) then return true end
+	return top > viewBottom and bottom < viewTop
+end
+local function setQuestClickMouse()
+	local take = questClickTakesMouse()
+	for _, r in ipairs(rows) do
+		local visible = rowInView(r)
+		if r.click and r.click:IsShown() then
+			local onMouse = take and visible
+			r.click:EnableMouse(onMouse)
+			if r.click.SetMouseClickEnabled then r.click:SetMouseClickEnabled(onMouse) end
+		end
+		if r.item and r.item:IsShown() then
+			r.item:EnableMouse(visible)
+			if r.item.SetMouseClickEnabled then r.item:SetMouseClickEnabled(visible) end
+		end
+	end
+end
+local function createQuestClick()
+	clickSerial = clickSerial + 1
+	local b = CreateFrame("Button", "ZydeForeverQuestClick" .. clickSerial, content, "SecureActionButtonTemplate")
+	-- Above the quest row. A cover parented to the row never sees the click.
+	b:SetFrameStrata("DIALOG")
+	b:SetFrameLevel(80)
+	b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	b:EnableMouse(true)
+	b:EnableMouseWheel(true)
+	b:SetScript("OnMouseWheel", passQuestWheel)
+	if b.SetMouseClickEnabled then b:SetMouseClickEnabled(true) end
+	armQuestClick(b)
+	b:EnableMouse(false)
+	if b.SetMouseClickEnabled then b:SetMouseClickEnabled(false) end
+	-- Out of combat the cover opens the map and the quest log itself. A fight
+	-- uses the secure click armed above, because those calls are blocked then.
+	b:SetScript("OnClick", function(self, button)
+		local row = self.row
+		local q = row and row.quest
+		if not q then return end
+		if IsShiftKeyDown() then linkQuest(q) return end
+		if InCombatLockdown() then return end
+		if button == "RightButton" then openInLog(q)
+		elseif ToggleWorldMap then pcall(ToggleWorldMap) end
+	end)
+	b:SetScript("OnEnter", function(self)
+		local row = self.row
+		if row and row:GetScript("OnEnter") then row:GetScript("OnEnter")(row) end
+	end)
+	b:SetScript("OnLeave", function(self)
+		local row = self.row
+		if row and row:GetScript("OnLeave") then row:GetScript("OnLeave")(row) end
+	end)
+	b:Hide()
+	return b
+end
+
+local function placeQuestClick(r)
+	local b = r.click
+	if not b or InCombatLockdown() then return end
+	if not (r:IsShown() and frame:IsVisible()) then b:Hide() return end
+	local left, right, top, bottom = r:GetLeft(), r:GetRight(), r:GetTop(), r:GetBottom()
+	local viewTop, viewBottom = scroll:GetTop(), scroll:GetBottom()
+	if not (left and right and top and bottom and viewTop and viewBottom) then b:Hide() return end
+	-- A tall quest can hang past the bottom of the list and still be clickable.
+	if top < viewBottom or bottom > viewTop then b:Hide() return end
+	if top > viewTop then top = viewTop end
+	if bottom < viewBottom then bottom = viewBottom end
+	-- Leave the quest item button uncovered.
+	if r.itemWanted then right = right - (Q(22) + 4) end
+	if right <= left or top <= bottom then b:Hide() return end
+	armQuestClick(b)
+	b:ClearAllPoints()
+	b:SetPoint("TOPLEFT", r, "TOPLEFT", 0, top - r:GetTop())
+	b:SetPoint("BOTTOMRIGHT", r, "TOPLEFT", right - r:GetLeft(), bottom - r:GetTop())
+	local onMouse = questClickTakesMouse() and rowInView(r)
+	b:EnableMouse(onMouse)
+	if b.SetMouseClickEnabled then b:SetMouseClickEnabled(onMouse) end
+	b:Show()
+end
+
 local function placeQuestItem(r)
 	local b = r.item
 	if not b or InCombatLockdown() then return end
@@ -771,23 +980,41 @@ local function placeQuestItem(r)
 	if not (right and top and viewTop and viewBottom) then b:Hide() return end
 	local size = b:GetHeight() or 22
 	if top > viewTop + 2 or top - size < viewBottom - 2 then b:Hide() return end
-	local scale = r:GetEffectiveScale() / UIParent:GetEffectiveScale()
 	b:ClearAllPoints()
-	b:SetPoint("TOPRIGHT", UIParent, "BOTTOMLEFT", (right - 2) * scale, (top + 1) * scale)
+	b:SetPoint("TOPRIGHT", r, "TOPRIGHT", -2, 1)
+	b:EnableMouse(true)
 	b:Show()
 end
 
 placeShownItems = function()
-	if InCombatLockdown() then return end
+	-- A fight cannot move these buttons. They are parented to the list, so
+	-- scrolling still carries them, and the mouse is turned off for any
+	-- button whose quest has scrolled out of view.
+	if InCombatLockdown() then
+		setQuestClickMouse()
+		return
+	end
 	for _, r in ipairs(rows) do
 		if r.item then placeQuestItem(r) end
+		if r.click then placeQuestClick(r) end
 	end
 end
 frame:HookScript("OnShow", function() placeShownItems() end)
+-- Shift-click still pastes the quest. While Shift is held the click covers
+-- step aside so the quest row gets the click.
+frame:HookScript("OnUpdate", function()
+	local shift = IsShiftKeyDown()
+	if isSecret(shift) then shift = false end
+	shift = shift and true or false
+	if frame.zydeShift == shift then return end
+	frame.zydeShift = shift
+	setQuestClickMouse()
+end)
 frame:HookScript("OnHide", function()
 	if InCombatLockdown() then return end
 	for _, r in ipairs(rows) do
 		if r.item then r.item:Hide() end
+		if r.click then r.click:Hide() end
 	end
 end)
 
@@ -819,7 +1046,18 @@ local function applyItem(r, q)
 	return true -- (placeQuestItem shows it once the row is laid out and in view)
 end
 
--- During a fight the rows cannot be moved, so only the words change.
+-- Once the quest buttons exist, a fight cannot move the rows, so only the
+-- words change. A reload during a fight has no buttons yet, and the list
+-- can still be built and shown.
+local function layoutLocked()
+	if not fightLocked() then return false end
+	if frame.IsProtected and frame:IsProtected() then return true end
+	for _, r in ipairs(rows) do
+		if r.click or r.item then return true end
+	end
+	return false
+end
+
 local function paintQuestText()
 	local groups = readLog()
 	local byID = {}
@@ -850,10 +1088,10 @@ end
 
 refresh = function()
 	if not on() then
-		if not InCombatLockdown() then frame:Hide() end
+		if not layoutLocked() then frame:Hide() end
 		return
 	end
-	if InCombatLockdown() then paintQuestText() return end
+	if layoutLocked() then paintQuestText() return end
 	local groups, total = readLog()
 	for _, g in ipairs(GROUPS) do
 		local mode = sortMode(g.key)
@@ -943,6 +1181,11 @@ refresh = function()
 					r:SetPoint("TOPLEFT", content, "TOPLEFT", 0, y)
 					r:SetPoint("RIGHT", content, "RIGHT", -4, 0) -- (room for the scroll bar)
 					r:Show()
+					if not r.click and not InCombatLockdown() then
+						r.click = createQuestClick()
+						r.click.row = r
+					end
+					if r.click then placeQuestClick(r) end
 					if r.item then placeQuestItem(r) end
 					y = y - height
 				end
@@ -954,7 +1197,8 @@ refresh = function()
 	for i = ri + 1, #rows do
 		rows[i]:Hide()
 		rows[i].itemWanted = false
-		if rows[i].item and not InCombatLockdown() then rows[i].item:Hide() end
+		if rows[i].item and not layoutLocked() then rows[i].item:Hide() end
+		if rows[i].click and not layoutLocked() then rows[i].click:Hide() end
 	end
 	local listH = math.max(1, -y)
 	content:SetHeight(listH)
@@ -993,6 +1237,11 @@ local FIGHT_ALPHA, AFTER = 0.3, 3
 local lastFight, alpha = 0, 1
 local settled, idle = false, 0
 frame:SetScript("OnUpdate", function(self, elapsed)
+	-- Keep the fight covers armed even if the combat event was missed.
+	if frame.zydeFight ~= fighting() then
+		frame.zydeFight = fighting()
+		setQuestClickMouse()
+	end
 	-- Nothing fading: look again 10 times a second, not every frame.
 	if settled then
 		idle = idle + elapsed
@@ -1095,7 +1344,7 @@ ev:SetScript("OnEvent", function(_, event, name)
 		if not on() then return end
 		place()
 		for _, e in ipairs({ "QUEST_LOG_UPDATE", "QUEST_WATCH_UPDATE", "UNIT_QUEST_LOG_CHANGED", "ZONE_CHANGED_NEW_AREA",
-			"ZONE_CHANGED", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_LEVEL_UP", "SUPER_TRACKING_CHANGED",
+			"ZONE_CHANGED", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED", "PLAYER_LEVEL_UP", "SUPER_TRACKING_CHANGED",
 			"GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT" }) do
 			pcall(ev.RegisterEvent, ev, e)
 		end
@@ -1103,9 +1352,26 @@ ev:SetScript("OnEvent", function(_, event, name)
 		C_Timer.NewTicker(3, function() if on() then refresh() end end)
 		hideBlizzard()
 		refreshSoon()
+		-- The minimap and the micro menu finish laying out after login.
+		-- Arm the fight clicks again once those buttons have settled.
+		C_Timer.After(1.5, function() if on() then refresh() end end)
 		return
 	end
 	if event == "PLAYER_ENTERING_WORLD" or event == "PLAYER_REGEN_ENABLED" then hideBlizzard() end
+	-- A fight cannot move the click covers, so they are placed beforehand and
+	-- only take the mouse once the fight starts.
+	if event == "PLAYER_REGEN_DISABLED" then
+		frame.zydeFight = true
+		for _, r in ipairs(rows) do
+			if r.click and r.click:IsShown() then
+				r.click:EnableMouse(true)
+				if r.click.SetMouseClickEnabled then r.click:SetMouseClickEnabled(true) end
+			end
+		end
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		frame.zydeFight = false
+		setQuestClickMouse()
+	end
 	refreshSoon()
 end)
 

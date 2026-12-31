@@ -251,3 +251,57 @@ ns.MapNotesCommand = function(arg)
 	print(P .. ("%d map marker%s on %d map%s. Alt-click the map to add one, alt-click a marker to remove it, right-click to rename. /zyde mapnotes clear empties the open map.")
 		:format(total, total == 1 and "" or "s", maps, maps == 1 and "" or "s"))
 end
+
+---------------------------------------------------------------------------
+-- Closing the world map cancels the world-quest refresh timer. The game
+-- creates that timer in the map's OnShow, and cancels it on hide with no
+-- check. If OnShow stops early, the timer is never made, hide errors, and
+-- Escape stops before the other windows close. After a failed open, start
+-- the same timer so hide can cancel it. This does not hook the map's scripts.
+---------------------------------------------------------------------------
+local function worldQuestProvider()
+	local providers = WorldMapFrame and WorldMapFrame.dataProviders
+	if not providers then return end
+	local mixin = WorldQuestDataProviderMixin
+	for provider in pairs(providers) do
+		if mixin and provider.OnShow == mixin.OnShow then return provider end
+		if provider.PingQuestID and provider.RefreshAllData and provider.OnHide then return provider end
+	end
+end
+
+local function mapShown()
+	if not (WorldMapFrame and WorldMapFrame.IsShown) then return false end
+	local ok, shown = pcall(WorldMapFrame.IsShown, WorldMapFrame)
+	-- Unknown while the shown flag is secret. Leave the timer alone then.
+	if not ok or ns.isSecret(shown) then return nil end
+	return shown and true or false
+end
+
+local function armWorldQuestTicker()
+	local provider = worldQuestProvider()
+	if not provider then return end
+	local ticker = provider.ticker
+	local shown = mapShown()
+	if shown == nil then return end
+	if shown then
+		if ticker ~= nil then return end
+		if not C_Timer or not C_Timer.NewTicker then return end
+		-- Hide cancels this timer with no nil check. If the map opened
+		-- without creating it, make one so Escape can finish closing.
+		provider.ticker = C_Timer.NewTicker(0.5, function()
+			if provider.RefreshAllData then pcall(provider.RefreshAllData, provider) end
+		end)
+		return
+	end
+	-- A timer left behind after the map closed makes the next open fail,
+	-- and then Escape cannot close the map again.
+	if ticker and ticker.Cancel then
+		pcall(ticker.Cancel, ticker)
+		provider.ticker = nil
+	end
+end
+
+local mapCloseGuard = CreateFrame("Frame")
+mapCloseGuard:SetScript("OnUpdate", function()
+	armWorldQuestTicker()
+end)

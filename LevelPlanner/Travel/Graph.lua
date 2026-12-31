@@ -455,7 +455,8 @@ function T.AstralRecall()
 	local cfg = ns.cfg
 	if cfg.useAstralRecall == false or not knows(556) then return nil end
 	local bind = ns.TravelLearn.Bind()
-	if not bind or not GetBindLocation or bind.name ~= GetBindLocation() then return nil end
+	local home = GetBindLocation and GetBindLocation()
+	if not bind or ns.isSecret(home) or bind.name ~= home then return nil end
 	local p = ns.Geo.PointOnMap(bind.map, bind.x, bind.y)
 	if not p then return nil end
 	return { point = p, readyIn = spellReadyIn(556), secs = cfg.hearthSeconds or 45, cooldown = 900, name = bind.name }
@@ -473,10 +474,9 @@ function T.MageTeleports()
 	local cfg = ns.cfg
 	if cfg.useTeleports == false then return nil, 0 end
 	local _, class = UnitClass("player")
-	if class ~= "MAGE" then return nil, 0 end
-	local count = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(RUNE_OF_TELEPORTATION))
-		or (GetItemCount and GetItemCount(RUNE_OF_TELEPORTATION)) or 0
-	if ns.isSecret(count) or count < 1 then return nil, 0 end
+	if ns.isSecret(class) or class ~= "MAGE" then return nil, 0 end
+	local count = ns.itemCount and ns.itemCount(RUNE_OF_TELEPORTATION) or 0
+	if count < 1 then return nil, 0 end
 	local list = {}
 	for _, tp in ipairs(TELEPORTS) do
 		if knows(tp.id) then
@@ -494,15 +494,18 @@ function T.Hearth()
 	local cfg = ns.cfg
 	if cfg.useHearth == false then return nil end
 	local bind = ns.TravelLearn.Bind()
-	if not bind or not GetBindLocation or bind.name ~= GetBindLocation() then return nil end
-	local count = (C_Item and C_Item.GetItemCount and C_Item.GetItemCount(HEARTHSTONE_ITEM))
-		or (GetItemCount and GetItemCount(HEARTHSTONE_ITEM)) or 0
+	local home = GetBindLocation and GetBindLocation()
+	if not bind or ns.isSecret(home) or bind.name ~= home then return nil end
+	local count = ns.itemCount and ns.itemCount(HEARTHSTONE_ITEM) or 0
 	if count < 1 then return nil end
 	local getCd = (C_Container and C_Container.GetItemCooldown) or GetItemCooldown
 	local start, dur = 0, 0
 	if getCd then start, dur = getCd(HEARTHSTONE_ITEM) end
+	if ns.isSecret(start) or ns.isSecret(dur) or type(start) ~= "number" or type(dur) ~= "number" then
+		start, dur = 0, 0
+	end
 	local readyIn = 0
-	if start and dur and start > 0 and dur > 0 then readyIn = math.max(0, start + dur - GetTime()) end
+	if start > 0 and dur > 0 then readyIn = math.max(0, start + dur - GetTime()) end
 	local p = ns.Geo.PointOnMap(bind.map, bind.x, bind.y)
 	if not p then return nil end
 	return { point = p, readyIn = readyIn, name = bind.name }

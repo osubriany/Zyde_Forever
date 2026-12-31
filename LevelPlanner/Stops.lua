@@ -902,14 +902,13 @@ function S.BuildQuest(questId, logEntry, opts)
 	-- An item the objectives need that the quest doesn't give you (Marla's Last Wish: Samuel's Remains
 	-- drop from Samuel Fipps, then you bury them at the grave): get it first, unless it's in your bags.
 	if #quest.stops >= firstObj and type(qo.requiredSourceItems) == "table" then
-		local count = (C_Item and C_Item.GetItemCount) or GetItemCount
 		local at = firstObj
 		for _, itemId in ipairs(qo.requiredSourceItems) do
 			local listed = itemId == qo.sourceItemId
 			for _, od in ipairs(qo.ObjectiveData or {}) do
 				if od.Type == "item" and od.Id == itemId then listed = true end
 			end
-			if not listed and count and (count(itemId) or 0) == 0 then
+			if not listed and ns.itemCount(itemId) == 0 then
 				local stop = objectiveStop(quest, { Type = "item", Id = itemId }, 1)
 				if type(stop) == "table" then
 					stop.srcItem, stop.bagDelta = itemId, 1

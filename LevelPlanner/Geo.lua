@@ -25,11 +25,13 @@ end
 
 -- World yards for a map position (fx, fy in 0-1).
 local function toWorld(map, fx, fy)
+	if ns.isSecret(map) or ns.isSecret(fx) or ns.isSecret(fy) then return nil end
 	if not (map and fx and fy and C_Map and C_Map.GetWorldPosFromMapPos and vec) then return nil end
 	local ok, inst, pos = pcall(C_Map.GetWorldPosFromMapPos, map, vec(fx, fy))
-	if not ok or not pos then return nil end
+	if not ok or not pos or ns.isSecret(pos) then return nil end
 	local north, west = pos:GetXY()
-	if not north or ns.isSecret(north) then return nil end
+	if ns.isSecret(north) or ns.isSecret(west) or ns.isSecret(inst) then return nil end
+	if not north or not west then return nil end
 	return west, north, inst
 end
 
@@ -67,6 +69,7 @@ function Geo.ZoneCoords(p, map)
 	local ok, _, pos = pcall(C_Map.GetMapPosFromWorldPos, p.inst, vec(p.wy, p.wx), map)
 	if not ok or not pos then return nil end
 	local x, y = pos:GetXY()
+	if ns.isSecret(x) or ns.isSecret(y) then return nil end
 	if not x or x < 0 or x > 1 or y < 0 or y > 1 then return nil end
 	return x * 100, y * 100
 end
@@ -74,9 +77,10 @@ end
 -- The continent map (e.g. Kalimdor, Eastern Kingdoms) that contains a map.
 function Geo.ContinentOf(map)
 	local guard = 0
-	while map and guard < 10 do
+	while map and not ns.isSecret(map) and guard < 10 do
 		local info = C_Map.GetMapInfo(map)
 		if not info then return nil end
+		if ns.isSecret(info.mapType) or ns.isSecret(info.parentMapID) then return nil end
 		if Enum and Enum.UIMapType and info.mapType == Enum.UIMapType.Continent then return map end
 		if info.mapType == 2 then return map end
 		map = info.parentMapID
@@ -95,24 +99,33 @@ end
 -- Your position in world yards.
 local function playerWorld()
 	local north, west, _, inst = UnitPosition("player")
-	if not west or ns.isSecret(west) then return nil end
+	if ns.isSecret(west) or ns.isSecret(north) or ns.isSecret(inst) then return nil end
+	if not west or not north then return nil end
 	return west, north, inst
 end
 
 function Geo.PlayerPoint()
 	local wx, wy, inst = playerWorld()
 	if not wx then return nil end
-	local map = C_Map.GetBestMapForUnit("player")
+	local map = ns.playerMap and ns.playerMap()
 	local x, y
-	local pos = map and C_Map.GetPlayerMapPosition and C_Map.GetPlayerMapPosition(map, "player")
-	if pos then x, y = pos:GetXY() end
-	if x and ns.isSecret(x) then x, y = nil, nil end
+	if map and C_Map.GetPlayerMapPosition then
+		local ok, pos = pcall(C_Map.GetPlayerMapPosition, map, "player")
+		if ok and pos and not ns.isSecret(pos) then
+			local okXY, px, py = pcall(pos.GetXY, pos)
+			if okXY then x, y = px, py end
+		end
+	end
+	if ns.isSecret(x) or ns.isSecret(y) then x, y = nil, nil end
 	return { map = map, x = x and x * 100, y = y and y * 100, wx = wx, wy = wy, inst = inst }
 end
 
 -- Straight-line distance in yards, or nil when the points are on different continents.
 function Geo.Distance(a, b)
-	if not a or not b or a.inst ~= b.inst then return nil end
+	if not a or not b then return nil end
+	if ns.isSecret(a.inst) or ns.isSecret(b.inst) or ns.isSecret(a.wx) or ns.isSecret(a.wy)
+		or ns.isSecret(b.wx) or ns.isSecret(b.wy) then return nil end
+	if a.inst ~= b.inst then return nil end
 	local dx, dy = b.wx - a.wx, b.wy - a.wy
 	return math.sqrt(dx * dx + dy * dy)
 end
@@ -189,7 +202,9 @@ end
 function Geo.VectorTo(p)
 	if not p then return nil end
 	local px, py, inst = playerWorld()
-	if not px or inst ~= p.inst then return nil end
+	if not px then return nil end
+	if ns.isSecret(p.inst) or ns.isSecret(p.wx) or ns.isSecret(p.wy) then return nil end
+	if inst ~= p.inst then return nil end
 	local dx, dy = p.wx - px, p.wy - py      -- dx: west, dy: north
 	local dist = math.sqrt(dx * dx + dy * dy)
 	local angle = math.atan2(dx, dy)          -- 0 = north, pi/2 = west

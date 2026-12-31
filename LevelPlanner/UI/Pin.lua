@@ -89,7 +89,7 @@ C_Timer.NewTicker(2, function()
 	local p = current()
 	if not (ns.active and p and ns.TravelTo and ns.TravelTo.TripLegs and ns.plan) then return end
 	if InCombatLockdown() or (UnitOnTaxi and UnitOnTaxi("player")) then return end
-	local _, t = IsInInstance()
+	local t = ns.instanceType()
 	if t ~= "none" then return end
 	if ns.JobRunning and ns.JobRunning() then return end
 	local start, point = ns.Geo.PlayerPoint(), ns.Geo.PointOnMap(p.map, p.x, p.y)

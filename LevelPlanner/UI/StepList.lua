@@ -610,6 +610,7 @@ local function zoneOf(p)
 end
 
 local function zoneName(map)
+	if ns.isSecret(map) or type(map) ~= "number" then return nil end
 	local info = map and C_Map.GetMapInfo(map)
 	return info and info.name or nil
 end
@@ -679,7 +680,7 @@ function L.Update(plan)
 	-- rows, with a zone divider wherever the route enters another zone
 	local steps = groupSteps(plan)
 	local shown = math.min(#steps, ns.cfg.stepsShown or 6, MAX_ROWS)
-	local here = C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+	local here = ns.playerMap and ns.playerMap()
 	local prevZone = here
 	local y = -6
 	local nDiv = 0

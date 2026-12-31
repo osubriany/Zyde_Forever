@@ -1,4 +1,4 @@
--- Chat in Zyde's look, short channel names, and whisper alerts.
+-- Chat in Zyde's look, whisper alerts, and timestamps.
 --
 -- chatSkin: each chat window gets a flat dark panel with a thin black edge
 -- (like the unit frames), flat tabs (gold for the one you are on, gray for
@@ -6,22 +6,42 @@
 -- channels, scroll arrows) is hidden: the mouse wheel scrolls, and the tab's
 -- right-click menu has the rest. Needs a /reload to turn off.
 --
--- chatShort: "[2. Trade - City]" -> "[T]", "[Guild]" -> "[G]", "[Party]" ->
--- "[P]" and so on; whispers read "« Name:" (from) and "» Name:" (to).
--- The channel stays clickable.
+-- Channel names stay as the game writes them. Writing a shorter name into
+-- CHAT_PARTY_GET and the other CHAT_*_GET strings taints those globals.
+-- In a dungeon, and while you are dead, the names in a chat line are hidden
+-- from addons, and the game then drops the line instead of drawing it.
+-- Taking a drawn line off the window and adding a shorter copy did the same.
 --
 -- chatWhisper: a whisper that comes in while you are not typing turns the
 -- tab holding it pink and pulsing until you look at it (click the tab or
 -- start typing), and flashes the game's taskbar icon when the game is in the
 -- background.
+--
+-- chatTime: the game's own chat timestamps, hour and minute. The lines are
+-- not rewritten. Rewriting a drawn line drops it in a dungeon and while dead.
 
 local _, ns = ...
 
-local isSecret = ns.isSecret
-
 local function skinOn() return ns.F("chatSkin") end
-local function shortOn() return ns.F("chatShort") end
 local function whisperOn() return ns.F("chatWhisper") end
+local function timeOn() return ns.F("chatTime") end
+
+local TIME_FORMAT = "%H:%M"
+
+local function stampChat()
+	local get = C_CVar and C_CVar.GetCVar or GetCVar
+	local set = C_CVar and C_CVar.SetCVar
+	if not get or not set then return end
+	local ok, cur = pcall(get, "showTimestamps")
+	if not ok or (ns.isSecret and ns.isSecret(cur)) then return end
+	if timeOn() then
+		if cur == nil or cur == "" or cur == "none" then
+			pcall(set, "showTimestamps", TIME_FORMAT)
+		end
+	elseif cur == TIME_FORMAT then
+		pcall(set, "showTimestamps", "none")
+	end
+end
 
 local FLAT = "Interface\\Buttons\\WHITE8X8"
 local GOLD = { 1, 0.84, 0.35 }
@@ -31,10 +51,28 @@ local PINK = { 1, 0.5, 0.95 }
 local hider = CreateFrame("Frame")
 hider:Hide()
 
+-- Zyde state stays in this table. Writing a field onto a chat frame, tab, or
+-- edit box taints that frame. A tainted chat click runs SetItemRef tainted,
+-- and a profession link then does not open. Item links can still show a tip.
+local mark = {}
+local function flagged(obj, key)
+	local row = obj and mark[obj]
+	return row and row[key]
+end
+local function flag(obj, key, value)
+	if not obj then return end
+	local row = mark[obj]
+	if not row then
+		row = {}
+		mark[obj] = row
+	end
+	row[key] = value
+end
+
 -- Kept hidden even when the game shows it again.
 local function bury(obj)
-	if not obj or obj.zydeBuried then return end
-	obj.zydeBuried = true
+	if not obj or flagged(obj, "buried") then return end
+	flag(obj, "buried", true)
 	if obj.Hide then obj:Hide() end
 	if obj.HookScript and obj.GetScript then
 		pcall(obj.HookScript, obj, "OnShow", function(self) self:Hide() end)
@@ -53,6 +91,10 @@ local function flatPanel(parent, inset, alpha)
 		p:SetBackdropColor(0.05, 0.05, 0.06, alpha)
 		p:SetBackdropBorderColor(0, 0, 0, 0.95)
 	end
+	-- The panel sits on the chat window. It must not take the click that
+	-- opens a link.
+	p:EnableMouse(false)
+	if p.SetMouseClickEnabled then p:SetMouseClickEnabled(false) end
 	return p
 end
 
@@ -73,14 +115,14 @@ end
 
 -- The tab name pulses while a whisper is unseen (with or without the skin).
 local function pulseFor(tab, fs)
-	if tab.zydePulse then return tab.zydePulse end
+	if flagged(tab, "pulse") then return flagged(tab, "pulse") end
 	local g = fs:CreateAnimationGroup()
 	g:SetLooping("BOUNCE")
 	local a = g:CreateAnimation("Alpha")
 	a:SetFromAlpha(1)
 	a:SetToAlpha(0.35)
 	a:SetDuration(0.6)
-	tab.zydePulse = g
+	flag(tab, "pulse", g)
 	return g
 end
 
@@ -89,22 +131,24 @@ local function paintTab(cf)
 	if not tab then return end
 	local fs = tab.GetFontString and tab:GetFontString() or _G[tab:GetName() .. "Text"]
 	if not fs then return end
-	if not tab.zydeSkinned and not alerted[cf] and not tab.zydePulse then return end -- (the game's own look)
+	if not flagged(tab, "skinned") and not alerted[cf] and not flagged(tab, "pulse") then return end -- (the game's own look)
 	if alerted[cf] then pulseFor(tab, fs) end
 	local c = alerted[cf] and PINK or (isSelected(cf) and GOLD or GRAY)
-	if tab.zydeSkinned or alerted[cf] then fs:SetTextColor(c[1], c[2], c[3]) end
-	if tab.zydeLine then
-		tab.zydeLine:SetShown(isSelected(cf) or alerted[cf] and true or false)
-		tab.zydeLine:SetColorTexture(c[1], c[2], c[3], 0.9)
+	if flagged(tab, "skinned") or alerted[cf] then fs:SetTextColor(c[1], c[2], c[3]) end
+	local line = flagged(tab, "line")
+	if line then
+		line:SetShown(isSelected(cf) or alerted[cf] and true or false)
+		line:SetColorTexture(c[1], c[2], c[3], 0.9)
 	end
-	if tab.zydePulse then
+	local pulse = flagged(tab, "pulse")
+	if pulse then
 		if alerted[cf] then
-			if not tab.zydePulse:IsPlaying() then tab.zydePulse:Play() end
-		elseif tab.zydePulse:IsPlaying() then
-			tab.zydePulse:Stop()
+			if not pulse:IsPlaying() then pulse:Play() end
+		elseif pulse:IsPlaying() then
+			pulse:Stop()
 			fs:SetAlpha(1)
 			-- Unskinned: back to the game's tab colour.
-			if not tab.zydeSkinned and NORMAL_FONT_COLOR then fs:SetTextColor(NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b) end
+			if not flagged(tab, "skinned") and NORMAL_FONT_COLOR then fs:SetTextColor(NORMAL_FONT_COLOR.r, NORMAL_FONT_COLOR.g, NORMAL_FONT_COLOR.b) end
 		end
 	end
 end
@@ -124,8 +168,8 @@ end
 
 local function skinTab(cf)
 	local tab = tabOf(cf)
-	if not tab or tab.zydeSkinned then return end
-	tab.zydeSkinned = true
+	if not tab or flagged(tab, "skinned") then return end
+	flag(tab, "skinned", true)
 	local fs = tab.GetFontString and tab:GetFontString() or _G[tab:GetName() .. "Text"]
 	-- Every texture on the tab goes, except the game's own new-message glow.
 	for _, r in ipairs({ tab:GetRegions() }) do
@@ -140,11 +184,12 @@ local function skinTab(cf)
 		if t and t.SetTexture then t:SetTexture(nil) t:SetAlpha(0) end
 	end
 	-- A thin line under the tab you are on (pink while a whisper is unseen).
-	tab.zydeLine = tab:CreateTexture(nil, "OVERLAY")
-	tab.zydeLine:SetHeight(2)
-	tab.zydeLine:SetPoint("BOTTOMLEFT", 6, 2)
-	tab.zydeLine:SetPoint("BOTTOMRIGHT", -6, 2)
-	tab.zydeLine:Hide()
+	local line = tab:CreateTexture(nil, "OVERLAY")
+	flag(tab, "line", line)
+	line:SetHeight(2)
+	line:SetPoint("BOTTOMLEFT", 6, 2)
+	line:SetPoint("BOTTOMRIGHT", -6, 2)
+	line:Hide()
 	if fs then
 		fs:SetShadowColor(0, 0, 0, 1)
 		fs:SetShadowOffset(1, -1)
@@ -158,27 +203,19 @@ end
 local BUTTONS = { "ChatFrameMenuButton", "ChatFrameChannelButton", "FriendsMicroButton", "QuickJoinToastButton",
 	"ChatFrameToggleVoiceDeafenButton", "ChatFrameToggleVoiceMuteButton", "TextToSpeechButton" }
 
--- The game keeps a chat window about 35 px from the left edge (room for the
--- button column) and a strip below it (room for the input box). Both are
--- gone with the skin, so the window may go right to the edge: only the
--- flat panel (4 px) and the tab row on top are kept on screen.
-local CLAMP = { -4, 4, 28, -4 }
-local function clamp(cf)
-	if not cf.SetClampRectInsets then return end
-	cf.zydeClamping = true
-	cf:SetClampRectInsets(CLAMP[1], CLAMP[2], CLAMP[3], CLAMP[4])
-	cf.zydeClamping = false
-end
+-- Do not call SetClampRectInsets on the chat frame. That call taints the
+-- frame. A tainted chat frame does not draw lines whose names the game is
+-- hiding: in a dungeon, and while you are dead. The game's own inset stays.
 
 -- The input box sits over the tab row while you type (the tabs aren't
 -- needed then), instead of under the window, so nothing hangs below it.
 local function placeEditBox(cf, eb)
-	eb.zydePlacing = true
+	flag(eb, "placing", true)
 	eb:ClearAllPoints()
 	eb:SetPoint("BOTTOMLEFT", cf, "TOPLEFT", -4, 3)
 	eb:SetPoint("BOTTOMRIGHT", cf, "TOPRIGHT", 4, 3)
 	eb:SetHeight(26)
-	eb.zydePlacing = false
+	flag(eb, "placing", false)
 end
 
 -- Not typing: the input box is invisible and sits behind the tab row.
@@ -186,20 +223,20 @@ end
 -- mouse back on after each fade, which put an invisible bar over the tabs.
 local function quietEditBox(eb)
 	local typing = eb:HasFocus()
-	eb.zydeFading = true
+	flag(eb, "fading", true)
 	eb:SetAlpha(typing and 1 or 0)
-	eb.zydeFading = false
-	eb.zydeMouse = true
+	flag(eb, "fading", false)
+	flag(eb, "mouse", true)
 	eb:EnableMouse(typing)
 	if eb.SetMouseClickEnabled then eb:SetMouseClickEnabled(typing) end
-	eb.zydeMouse = false
+	flag(eb, "mouse", false)
 	local strata = typing and "DIALOG" or "BACKGROUND"
 	if eb:GetFrameStrata() ~= strata then pcall(eb.SetFrameStrata, eb, strata) end
 end
 
 local function skinFrame(cf)
-	if not cf or cf.zydeSkinned then return end
-	cf.zydeSkinned = true
+	if not cf or flagged(cf, "skinned") then return end
+	flag(cf, "skinned", true)
 	local name = cf:GetName()
 	-- The game's background and its corner pieces.
 	for _, tex in ipairs(CHAT_FRAME_TEXTURES or { "Background", "TopLeftTexture", "BottomLeftTexture",
@@ -207,12 +244,12 @@ local function skinFrame(cf)
 		local t = _G[name .. tex]
 		if t and t.SetTexture then t:SetTexture(nil) end
 	end
-	cf.zydePanel = flatPanel(cf, 4, 0.6)
+	flag(cf, "panel", flatPanel(cf, 4, 0.6))
 	bury(_G[name .. "ButtonFrame"] or cf.buttonFrame)
 	-- The input box: flat, one shade darker.
 	local eb = _G[name .. "EditBox"] or cf.editBox
-	if eb and not eb.zydeSkinned then
-		eb.zydeSkinned = true
+	if eb and not flagged(eb, "skinned") then
+		flag(eb, "skinned", true)
 		for _, part in ipairs({ "Left", "Mid", "Right", "FocusLeft", "FocusMid", "FocusRight" }) do
 			local t = _G[eb:GetName() .. part] or eb[part]
 			if t and t.SetTexture then t:SetTexture(nil) t:SetAlpha(0) end
@@ -220,32 +257,28 @@ local function skinFrame(cf)
 		local p = flatPanel(eb, -2, 0.85)
 		p:SetPoint("TOPLEFT", 2, -2)
 		p:SetPoint("BOTTOMRIGHT", -2, 2)
-		eb.zydePanel = p
+		flag(eb, "panel", p)
 		placeEditBox(cf, eb)
 		-- The game re-anchors it now and then (chat style changes, docking).
 		hooksecurefunc(eb, "SetPoint", function(self)
-			if not self.zydePlacing then placeEditBox(cf, self) end
+			if not flagged(self, "placing") then placeEditBox(cf, self) end
 		end)
 		hooksecurefunc(eb, "EnableMouse", function(self, enabled)
-			if self.zydeMouse or self:HasFocus() or not enabled then return end
-			self.zydeMouse = true
+			if flagged(self, "mouse") or self:HasFocus() or not enabled then return end
+			flag(self, "mouse", true)
 			self:EnableMouse(false)
 			if self.SetMouseClickEnabled then self:SetMouseClickEnabled(false) end
-			self.zydeMouse = false
+			flag(self, "mouse", false)
 		end)
 		eb:HookScript("OnEditFocusGained", quietEditBox)
 		eb:HookScript("OnEditFocusLost", quietEditBox)
 		eb:HookScript("OnShow", quietEditBox)
 		-- The game fades it back in on its own: keep it at 0 unless typing.
 		hooksecurefunc(eb, "SetAlpha", function(self)
-			if not self.zydeFading and not self:HasFocus() then quietEditBox(self) end
+			if not flagged(self, "fading") and not self:HasFocus() then quietEditBox(self) end
 		end)
 		quietEditBox(eb)
 	end
-	clamp(cf)
-	hooksecurefunc(cf, "SetClampRectInsets", function(self)
-		if not self.zydeClamping then clamp(self) end
-	end)
 	skinTab(cf)
 end
 
@@ -258,139 +291,18 @@ local function skinAll()
 	for _, n in ipairs(BUTTONS) do bury(_G[n]) end
 end
 
----------------------------------------------------------------------------
--- Short channel names
----------------------------------------------------------------------------
-local SHORT = {
-	general = "Gen", trade = "T", localdefense = "LD", worlddefense = "WD",
-	lookingforgroup = "LFG", guildrecruitment = "GR", world = "W",
-	guild = "G", officer = "O", party = "P", ["party leader"] = "PL",
-	raid = "R", ["raid leader"] = "RL", ["raid warning"] = "RW",
-	instance = "I", ["instance leader"] = "IL", battleground = "BG", ["battleground leader"] = "BL",
-}
-
-local function shortName(label)
-	-- "2. Trade - City" -> "Trade"; "Guild" stays "Guild".
-	local base = label:gsub("^%d+%.%s*", ""):gsub("%s+%-%s+.*$", "")
-	local s = SHORT[base:lower()]
-	if s then return s end
-	return base -- a custom channel: its name, without the number
-end
-
-local function shorten(text)
-	return (text:gsub("|Hchannel:([^|]+)|h%[([^%]]+)%]|h", function(link, label)
-		return "|Hchannel:" .. link .. "|h[" .. shortName(label) .. "]|h"
-	end))
-end
-
-local ORIG = {}
-local WHISPER_STRINGS = {
-	CHAT_WHISPER_GET = "« %s: ",
-	CHAT_WHISPER_INFORM_GET = "» %s: ",
-	CHAT_BN_WHISPER_GET = "« %s: ",
-	CHAT_BN_WHISPER_INFORM_GET = "» %s: ",
-}
-
-local function applyWhisperStrings(on)
-	for key, short in pairs(WHISPER_STRINGS) do
-		if type(_G[key]) == "string" then
-			if ORIG[key] == nil then ORIG[key] = _G[key] end
-			_G[key] = on and short or ORIG[key]
-		end
-	end
-end
-
--- Guild, party, and the rest are built from these before they ever reach
--- the chat window. Shortening them here keeps the tags short without
--- standing in front of AddMessage.
-local CHANNEL_KEYS = {
-	"CHAT_GUILD_GET", "CHAT_OFFICER_GET",
-	"CHAT_PARTY_GET", "CHAT_PARTY_LEADER_GET", "CHAT_PARTY_GUIDE_GET",
-	"CHAT_RAID_GET", "CHAT_RAID_LEADER_GET", "CHAT_RAID_WARNING_GET",
-	"CHAT_INSTANCE_CHAT_GET", "CHAT_INSTANCE_CHAT_LEADER_GET",
-	"CHAT_SAY_GET", "CHAT_YELL_GET",
-	"CHAT_BATTLEGROUND_GET", "CHAT_BATTLEGROUND_LEADER_GET",
-}
-
-local function applyChannelStrings(on)
-	for _, key in ipairs(CHANNEL_KEYS) do
-		local value = _G[key]
-		if type(value) == "string" and not isSecret(value) and ORIG[key] == nil then
-			ORIG[key] = value
-		end
-		local base = ORIG[key]
-		if type(base) == "string" then
-			if on then
-				local ok, short = pcall(shorten, base)
-				if ok and type(short) == "string" then _G[key] = short end
-			else
-				_G[key] = base
-			end
-		end
-	end
-end
-
-local function hookAddMessage(cf)
-	if not cf or cf.zydeShortHooked or not cf.AddMessage or not hooksecurefunc then return end
-	-- The combat log window is left alone.
-	if cf == ChatFrame2 or (COMBATLOG and cf == COMBATLOG) then return end
-	cf.zydeShortHooked = true
-	-- The game draws through ScrollingMessageFrameSecureMixin.AddMessage, then
-	-- anyone watching. Replacing AddMessage and calling it back from here made
-	-- that draw tainted, so a secret line (your own echo is often one) never
-	-- appeared. hooksecurefunc lets the secure draw finish first.
-	hooksecurefunc(cf, "AddMessage", function(self, text, r, g, b, chatTypeID, accessID, lineID)
-		-- The line is already on screen. Rewriting it during a fight removed the
-		-- one you just sent and the replacement never drew.
-		if InCombatLockdown() then return end
-		if self.zydeShortening or not shortOn() then return end
-		if isSecret(text) or type(text) ~= "string" then return end
-		if isSecret(r) or isSecret(g) or isSecret(b) then return end
-		if isSecret(chatTypeID) or isSecret(accessID) or isSecret(lineID) then return end
-		if type(lineID) ~= "number" then return end
-		local ok, out = pcall(shorten, text)
-		if not ok or type(out) ~= "string" or out == text then return end
-		if not self.RemoveMessagesByPredicate or not self.GetNumMessages then return end
-		local before = self:GetNumMessages()
-		if isSecret(before) or type(before) ~= "number" then return end
-		-- That id is the sender and channel, not this one line: every earlier
-		-- line from the same person in the same channel has it too. Only the
-		-- newest copy of this exact text goes, so their older lines stay.
-		local function same(msg, id)
-			if isSecret(msg) or isSecret(id) then return false end
-			return type(id) == "number" and id == lineID and msg == text
-		end
-		local copies, seen = 0, 0
-		local removed = pcall(function()
-			self:RemoveMessagesByPredicate(function(msg, _, _, _, _, _, id)
-				if same(msg, id) then copies = copies + 1 end
-				return false
-			end)
-			if copies == 0 then return end
-			self:RemoveMessagesByPredicate(function(msg, _, _, _, _, _, id)
-				if not same(msg, id) then return false end
-				seen = seen + 1
-				return seen == copies
-			end)
-		end)
-		if not removed or copies == 0 then return end
-		local after = self:GetNumMessages()
-		if isSecret(after) or type(after) ~= "number" or after ~= before - 1 then return end
-		self.zydeShortening = true
-		local added = pcall(self.AddMessage, self, out, r, g, b, chatTypeID, accessID, lineID)
-		if not added then
-			pcall(self.AddMessage, self, text, r, g, b, chatTypeID, accessID, lineID)
-		end
-		self.zydeShortening = false
-	end)
-end
-
-local function hookAll()
-	for i = 1, (NUM_CHAT_WINDOWS or 10) do hookAddMessage(_G["ChatFrame" .. i]) end
-	if CHAT_FRAMES then
-		for _, n in ipairs(CHAT_FRAMES) do hookAddMessage(_G[n]) end
-	end
-end
+-- Do not assign CHAT_SAY_GET, CHAT_PARTY_GET, CHAT_WHISPER_GET, or the
+-- other CHAT_*_GET strings. An addon write taints the global. The chat
+-- window builds each line from those strings. In a dungeon, and while you
+-- are dead, the name in the line is hidden from addons, and a tainted
+-- format string makes the game drop the line. Putting the game's own
+-- string back is still an addon write, so it stays tainted. Leave them.
+--
+-- Do not take a drawn line off the window and add a shorter copy
+-- (RemoveMessagesByPredicate plus AddMessage). That copy never draws in a
+-- dungeon or a fight, and the original is already gone. Do not call
+-- SetClampRectInsets on the chat frame either: that taints the frame, and
+-- a tainted chat frame drops those same lines, including while you are dead.
 
 ---------------------------------------------------------------------------
 -- Whisper alerts
@@ -419,8 +331,8 @@ end
 
 local function clearOnClick(cf)
 	local tab = tabOf(cf)
-	if not tab or tab.zydeClickHooked then return end
-	tab.zydeClickHooked = true
+	if not tab or flagged(tab, "clickHooked") then return end
+	flag(tab, "clickHooked", true)
 	tab:HookScript("OnClick", function()
 		alerted[cf] = nil
 		paintAllTabs()
@@ -450,7 +362,7 @@ end
 if hooksecurefunc then
 	if FCF_OpenTemporaryWindow then
 		hooksecurefunc("FCF_OpenTemporaryWindow", function()
-			C_Timer.After(0, function() skinAll() hookAll() end)
+			C_Timer.After(0, function() skinAll() end)
 		end)
 	end
 	if FCFTab_UpdateColors then hooksecurefunc("FCFTab_UpdateColors", function() paintAllTabs() end) end
@@ -465,18 +377,13 @@ for _, e in ipairs({ "PLAYER_LOGIN", "UPDATE_CHAT_WINDOWS", "CHAT_MSG_WHISPER", 
 end
 ev:SetScript("OnEvent", function(_, event)
 	if WHISPER_EVENTS[event] then onWhisper() return end
+	stampChat()
 	skinAll()
-	hookAll()
-	applyWhisperStrings(shortOn())
-	applyChannelStrings(shortOn())
 	paintAllTabs()
 end)
 
 ns.OnFeatureChanged(function(key)
-	if key == "chatShort" then
-		applyWhisperStrings(shortOn())
-		applyChannelStrings(shortOn())
-	end
 	if key == "chatSkin" and skinOn() then skinAll() end
 	if key == "chatWhisper" and not whisperOn() then seen() end
+	if key == "chatTime" then stampChat() end
 end)

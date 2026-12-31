@@ -570,6 +570,7 @@ end
 --   regret: favour quests that only fit well in one place (their second-best place costs much more):
 --           put off, they get expensive; the easy-to-place ones can still go in later
 local function greedyFill(state, pool, ctx, opts)
+	if type(state.used) ~= "table" then state.used = {} end
 	local topK = opts and opts.topK or 1
 	local rand = opts and opts.rand
 	local regret = opts and opts.regret
@@ -625,6 +626,7 @@ end
 -- Config.looseMinShare of the route's rate and adds at most Config.looseMaxSeconds - you're there
 -- anyway, and skipping it may cost a trip back later (as guides that take everything do).
 local function topUp(state, pool, ctx)
+	if type(state.used) ~= "table" then state.used = {} end
 	local cfg = ns.cfg
 	local maxExtra = cfg.overHorizonSeconds or 300
 	local looseMax, looseShare = cfg.looseMaxSeconds or 180, cfg.looseMinShare or 0.4
@@ -995,7 +997,9 @@ end
 
 -- The NPC ID of your target when it's a live enemy (nil otherwise, or when the game hides it).
 function P.TargetNpc()
-	if not UnitExists("target") or UnitIsDead("target") or not UnitCanAttack("player", "target") then return nil end
+	local exists, dead, canAttack = UnitExists("target"), UnitIsDead("target"), UnitCanAttack("player", "target")
+	if ns.isSecret(exists) or ns.isSecret(dead) or ns.isSecret(canAttack) then return nil end
+	if not exists or dead or not canAttack then return nil end
 	local guid = UnitGUID("target")
 	if ns.isSecret(guid) or type(guid) ~= "string" then return nil end
 	local kind, _, _, _, _, id = strsplit("-", guid)

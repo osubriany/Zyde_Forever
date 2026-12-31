@@ -69,7 +69,7 @@ end
 local function learningAllowed()
 	-- group and dungeon pace says little about solo questing pace
 	if IsInGroup and IsInGroup() then return false end
-	local _, t = IsInInstance()
+	local t = ns.instanceType()
 	return t ~= "party" and t ~= "raid"
 end
 
@@ -99,7 +99,8 @@ local function onXpMessage(msg)
 
 	-- compare with the default for a mob of the target's level, when the target is that mob
 	local lvl
-	if UnitName("target") == name then
+	local targetName = UnitName("target")
+	if not ns.isSecret(targetName) and targetName == name then
 		lvl = UnitLevel("target")
 		if ns.isSecret(lvl) or type(lvl) ~= "number" or lvl < 1 then lvl = nil end
 	end
@@ -203,9 +204,10 @@ end
 local RESUME_SECONDS = 900   -- back inside within 15 minutes = same run
 
 local function currentDungeonArea()
-	local _, t = IsInInstance()
+	local t = ns.instanceType()
 	if t ~= "party" then return nil end
 	local instanceId = select(8, GetInstanceInfo())
+	if ns.isSecret(instanceId) or type(instanceId) ~= "number" then return nil end
 	local map = ns.Q.ZoneDB and ns.Q.ZoneDB.instanceIdToAreaId
 	local area = map and instanceId and map[instanceId]
 	if area and ns.cfg.dungeonData and ns.cfg.dungeonData[area] then return area end
