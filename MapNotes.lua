@@ -269,21 +269,39 @@ local function worldQuestProvider()
 	end
 end
 
+local function mapShown()
+	if not (WorldMapFrame and WorldMapFrame.IsShown) then return false end
+	local ok, shown = pcall(WorldMapFrame.IsShown, WorldMapFrame)
+	-- Unknown while the shown flag is secret. Leave the timer alone then.
+	if not ok or ns.isSecret(shown) then return nil end
+	return shown and true or false
+end
+
 local function armWorldQuestTicker()
-	if not (WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown()) then return end
 	local provider = worldQuestProvider()
 	if not provider then return end
 	local ticker = provider.ticker
-	if ticker ~= nil then return end
-	if not C_Timer or not C_Timer.NewTicker then return end
-	provider.ticker = C_Timer.NewTicker(0.5, function()
-		if provider.RefreshAllData then pcall(provider.RefreshAllData, provider) end
-	end)
+	local shown = mapShown()
+	if shown == nil then return end
+	if shown then
+		if ticker ~= nil then return end
+		if not C_Timer or not C_Timer.NewTicker then return end
+		-- Hide cancels this timer with no nil check. If the map opened
+		-- without creating it, make one so Escape can finish closing.
+		provider.ticker = C_Timer.NewTicker(0.5, function()
+			if provider.RefreshAllData then pcall(provider.RefreshAllData, provider) end
+		end)
+		return
+	end
+	-- A timer left behind after the map closed makes the next open fail,
+	-- and then Escape cannot close the map again.
+	if ticker and ticker.Cancel then
+		pcall(ticker.Cancel, ticker)
+		provider.ticker = nil
+	end
 end
 
 local mapCloseGuard = CreateFrame("Frame")
 mapCloseGuard:SetScript("OnUpdate", function()
-	if WorldMapFrame and WorldMapFrame.IsShown and WorldMapFrame:IsShown() then
-		armWorldQuestTicker()
-	end
+	armWorldQuestTicker()
 end)

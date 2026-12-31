@@ -13,6 +13,39 @@ local equipByName = (C_Item and C_Item.EquipItemByName) or EquipItemByName
 local function inCombat() return InCombatLockdown and InCombatLockdown() end
 local function enabled() return ns.db and ns.db.toast end
 
+-- The Naked set puts your real gear in the bags, so every piece looks like
+-- an upgrade. Leave those popups alone until that set comes off.
+local function nakedSetOn()
+	local function isNaked(name, equipped)
+		if ns.isSecret(name) or ns.isSecret(equipped) or type(name) ~= "string" then return false end
+		return equipped and name:lower():match("^%s*(.-)%s*$") == "naked"
+	end
+	local function info(fn, key)
+		if type(fn) ~= "function" then return end
+		local ok, name, _, _, equipped = pcall(fn, key)
+		if not ok then return end
+		return name, equipped
+	end
+	if C_EquipmentSet and C_EquipmentSet.GetEquipmentSetIDs and C_EquipmentSet.GetEquipmentSetInfo then
+		local ids = ns.safe(C_EquipmentSet.GetEquipmentSetIDs)
+		if type(ids) == "table" then
+			for _, id in pairs(ids) do
+				if not ns.isSecret(id) and isNaked(info(C_EquipmentSet.GetEquipmentSetInfo, id)) then return true end
+			end
+			return false
+		end
+	end
+	if GetNumEquipmentSets and GetEquipmentSetInfo then
+		local n = ns.safe(GetNumEquipmentSets)
+		if type(n) == "number" then
+			for i = 1, n do
+				if isNaked(info(GetEquipmentSetInfo, i)) then return true end
+			end
+		end
+	end
+	return false
+end
+
 ---------------------------------------------------------------------------------------------
 -- The popup
 ---------------------------------------------------------------------------------------------
@@ -211,6 +244,11 @@ end
 local quietUntil = 0   -- no popups before this time (bags fill in for a few seconds after login)
 local function scan()
 	if GetTime() < quietUntil or not enabled() then return end
+	if nakedSetOn() then
+		wipe(waiting)
+		if current then Toast.hide() end
+		return
+	end
 	local found, retry = false, false
 	for _, info in ipairs(zyde.Bags.items()) do   -- Zyde's shared bag list (Bags.lua)
 		local link = info.hyperlink
@@ -226,7 +264,7 @@ end
 
 -- The best upgrade still waiting, or nothing (and the list is cleared of the rest).
 function Toast.showNext()
-	if current or not enabled() or inCombat() then return end
+	if current or not enabled() or inCombat() or nakedSetOn() then return end
 	local inBags = {}
 	for _, info in ipairs(zyde.Bags.items()) do
 		if info.hyperlink then inBags[info.hyperlink] = true end
@@ -268,7 +306,7 @@ end
 Toast.scanSoon = scanSoon
 
 local events = CreateFrame("Frame")
-for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP" }) do
+for _, e in ipairs({ "PLAYER_ENTERING_WORLD", "BAG_UPDATE_DELAYED", "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_EQUIPMENT_CHANGED", "PLAYER_LEVEL_UP", "EQUIPMENT_SWAP_FINISHED", "EQUIPMENT_SETS_CHANGED" }) do
 	pcall(events.RegisterEvent, events, e)
 end
 events:SetScript("OnEvent", function(_, event)

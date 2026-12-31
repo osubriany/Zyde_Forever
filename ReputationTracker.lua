@@ -138,12 +138,18 @@ end
 
 local function progress(info)
 	if not info then return 0, 1, "" end
-	if info.standing >= 8 then return 1, 1, "Exalted" end
 	local minV, maxV, value = info.min, info.max, info.value
+	-- Exalted still has 1,000 points the game's own bar hides. Show them, so
+	-- the bar is only full once the faction is capped.
+	if info.standing >= 8 and (type(minV) ~= "number" or type(maxV) ~= "number" or maxV <= minV) then
+		minV, maxV = 42000, 43000
+	end
 	if type(minV) ~= "number" or type(maxV) ~= "number" or type(value) ~= "number" or maxV <= minV then
 		return 0, 1, ""
 	end
 	local into, span = value - minV, maxV - minV
+	-- The last point of Exalted (42,999) is the cap. The game never gives 43,000.
+	if info.standing >= 8 and value >= maxV - 1 then into = span end
 	if into < 0 then into = 0 end
 	if into > span then into = span end
 	return into, span, commas(into) .. " / " .. commas(span)

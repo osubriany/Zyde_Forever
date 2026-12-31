@@ -47,6 +47,7 @@ Radial.lua
 Mounts.lua
 MountGear.lua
 ArgentDawn.lua
+MagicalAwareness.lua
 EquipSetMark.lua
 QuestBagMark.lua
 BagWindow.lua

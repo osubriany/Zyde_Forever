@@ -1,8 +1,11 @@
 -- Argent Dawn trinket. Off until Argent Dawn trinket is ticked.
--- Targeting or mousing over an undead of level 50 or higher (a skull counts)
--- puts the Argent Dawn Commission (or another Argent Dawn trinket in your
--- bags) into trinket slot 2. Scourgestones do not drop unless it is already
--- on, so the stones themselves are not the signal. Slot 1 is left alone.
+-- Targeting or mousing over an undead of level 50 or higher (a skull counts,
+-- and a dungeon mob whose level or creature type the client hides counts too)
+-- puts an Argent Dawn trinket into trinket slot 2. Seal of the Dawn and
+-- Rune of the Dawn come before the Argent Dawn Commission, and a Commission
+-- already in slot 2 is swapped out for one of them. Scourgestones do not
+-- drop unless a trinket is already on, so the stones themselves are not the
+-- signal. Slot 1 is left alone unless the better trinket is sitting there.
 -- If slot 2 is full, that item is replaced and only that slot is remembered.
 -- Equipping is never called in combat. While mount speed gear owns the
 -- trinket slots, this waits and equips after you dismount. Turning the
@@ -12,9 +15,12 @@ local _, ns = ...
 
 local DAWN_SLOT = 14
 local COMMISSION = 12846
+-- The upgraded trinkets. Either one beats the Commission.
+local UPGRADED = { [13209] = true, [19812] = true } -- Seal of the Dawn, Rune of the Dawn
 
 local pending = false
 local wantRestore = false
+local foughtUndead = false
 local kick
 
 local function on()
@@ -82,6 +88,13 @@ local function wornLink(slot)
 	return link
 end
 
+local function wornID(slot)
+	if not GetInventoryItemID then return nil end
+	local id = GetInventoryItemID("player", slot)
+	if ns.isSecret(id) or type(id) ~= "number" then return nil end
+	return id
+end
+
 local function sig(link)
 	if type(link) ~= "string" or link == "" then return "" end
 	local id, ench = link:match("item:(%d+):(%d*)")
@@ -124,29 +137,108 @@ local function equipLoc(id, link)
 	end
 end
 
--- Second return is true for the Commission, which is preferred.
-local function isDawn(id, link)
-	if id == COMMISSION then return true, true end
+-- Rank of an Argent Dawn trinket: 2 for the Seal or the Rune, 1 for the
+-- Commission or any other one, nil when the item is not one.
+local function dawnRank(id, link)
+	if UPGRADED[id] then return 2 end
+	if id == COMMISSION then return 1 end
 	local name = itemName(link, id)
-	if type(name) ~= "string" then return false end
+	if type(name) ~= "string" then return nil end
 	local lower = name:lower()
-	if lower == "argent dawn commission" then return true, true end
+	if lower == "seal of the dawn" or lower == "rune of the dawn" then return 2 end
+	if lower == "argent dawn commission" then return 1 end
 	if lower:find("argent dawn", 1, true) and equipLoc(id, link) == "INVTYPE_TRINKET" then
-		return true, false
+		return 1
 	end
-	return false
+	return nil
+end
+
+local function wornRank()
+	local id = wornID(DAWN_SLOT)
+	local link = wornLink(DAWN_SLOT)
+	if id then return dawnRank(id, type(link) == "string" and link or nil) or 0 end
+	if type(link) ~= "string" or link == "" then return 0 end
+	return dawnRank(itemID(link), link) or 0
+end
+
+local function plain(v)
+	if ns.isSecret(v) then return nil end
+	return v
+end
+
+-- Creature type id 6 is Undead. The name is the fallback when the id is hidden.
+local function creatureKind(unit)
+	if not UnitCreatureType then return nil end
+	local ok, name, id = pcall(UnitCreatureType, unit)
+	if not ok then return nil end
+	name, id = plain(name), plain(id)
+	if type(id) == "number" and id > 0 then
+		if id == 6 then return "undead" end
+		return "other"
+	end
+	if type(name) == "string" and name ~= "" then
+		if name:lower() == "undead" then return "undead" end
+		return "other"
+	end
+	return nil
+end
+
+-- The unit tooltip still names the type on some clients after UnitCreatureType
+-- has gone secret. A secret line is skipped.
+local function tooltipKind(unit)
+	if not (C_TooltipInfo and C_TooltipInfo.GetUnit) then return nil end
+	local data = ns.safe(C_TooltipInfo.GetUnit, unit)
+	if ns.isSecret(data) or type(data) ~= "table" then return nil end
+	local lines = data.lines
+	if ns.isSecret(lines) or type(lines) ~= "table" then return nil end
+	local unitType = Enum and Enum.TooltipDataLineType and Enum.TooltipDataLineType.UnitType
+	for i = 1, #lines do
+		local line = lines[i]
+		if type(line) == "table" and not ns.isSecret(line) then
+			local text = plain(line.leftText)
+			local kind = plain(line.type)
+			if type(text) == "string" and text ~= "" then
+				local low = text:lower()
+				if unitType and kind == unitType then
+					if low == "undead" then return "undead" end
+					return "other"
+				end
+				if low == "undead" then return "undead" end
+			end
+		end
+	end
+	return nil
+end
+
+local function inDungeon()
+	if not IsInInstance then return false end
+	local inside, kind = IsInInstance()
+	if ns.isSecret(inside) or ns.isSecret(kind) then return false end
+	return inside and (kind == "party" or kind == "raid") and true or false
 end
 
 -- A skull is level -1. That still counts: those undead are past 50.
+-- A dungeon can hide the level and the creature type. A known level under
+-- 50 still fails. When the type cannot be read, a hostile dungeon mob counts.
 local function qualifying(unit)
-	if type(unit) ~= "string" or not UnitExists or not UnitExists(unit) then return false end
-	if UnitIsPlayer and UnitIsPlayer(unit) then return false end
-	local level = UnitLevel and UnitLevel(unit)
-	if ns.isSecret(level) or type(level) ~= "number" then return false end
-	if level == 0 or (level > 0 and level < 50) then return false end
-	local kind = UnitCreatureType and UnitCreatureType(unit)
-	if ns.isSecret(kind) or type(kind) ~= "string" then return false end
-	return kind:lower() == "undead"
+	if type(unit) ~= "string" or not UnitExists then return false end
+	local exists = UnitExists(unit)
+	if ns.isSecret(exists) or not exists then return false end
+	if UnitIsPlayer then
+		local isPlayer = UnitIsPlayer(unit)
+		if ns.isSecret(isPlayer) or isPlayer then return false end
+	end
+	local level = UnitLevel and plain(UnitLevel(unit))
+	if type(level) == "number" and level > 0 and level < 50 then return false end
+	local kind = creatureKind(unit) or tooltipKind(unit)
+	if kind == "undead" then return true end
+	if kind == "other" then return false end
+	if not inDungeon() then return false end
+	if UnitCanAttack then
+		local hostile = plain(UnitCanAttack("player", unit))
+		if hostile ~= true then return false end
+	end
+	return true
 end
 
 local function eachBag(fn)
@@ -178,33 +270,56 @@ local function eachBag(fn)
 	end
 end
 
-local function wearingDawn()
-	local link = wornLink(DAWN_SLOT)
-	return type(link) == "string" and link ~= "" and isDawn(itemID(link), link) and true or false
-end
-
-local function seeMonster()
-	if not on() or pending or wearingDawn() then return end
-	if qualifying("target") or qualifying("mouseover") then pending = true end
-end
-
+-- The best trinket to put in slot 2: the highest rank in the bags, or the
+-- one in slot 1 when that beats every bag. Nil when nothing beats slot 2.
 local function findDawn()
 	local best
 	eachBag(function(bag, bslot, id, link)
-		local yes, preferred = isDawn(id, link)
-		if not yes then return end
-		if not best or (preferred and not best.preferred) then
-			best = { bag = bag, bslot = bslot, id = id, link = link, preferred = preferred and true or false }
+		local rank = dawnRank(id, link)
+		if rank and (not best or rank > best.rank) then
+			best = { bag = bag, bslot = bslot, id = id, link = link, rank = rank }
 		end
 	end)
-	return best
+	local other = wornLink(13)
+	if type(other) == "string" and other ~= "" then
+		local rank = dawnRank(itemID(other), other)
+		if rank and (not best or rank > best.rank) then
+			best = { link = other, rank = rank, fromOther = true }
+		end
+	end
+	if best and best.rank > wornRank() then return best end
+	return nil
+end
+
+local function undeadNear()
+	return qualifying("target") or qualifying("mouseover")
+end
+
+local function seeMonster()
+	if not on() then return end
+	-- A Commission in slot 2 still leaves work to do while a Seal or Rune waits.
+	if wornRank() >= 2 then
+		pending = false
+		return
+	end
+	if undeadNear() then
+		pending = true
+		if combat() then foughtUndead = true end
+	elseif not combat() then
+		-- The sighting only lasts while that undead is still your target or
+		-- under the mouse. A fight keeps it until the fight ends.
+		if not foughtUndead then pending = false end
+	end
 end
 
 -- Always trinket slot 2. A hidden slot is skipped, not emptied.
 local function chooseSlot()
 	local have = wornLink(DAWN_SLOT)
-	if have == nil then return nil end
-	if have ~= "" and isDawn(itemID(have), have) then return nil, true end
+	if have == nil then
+		local id = wornID(DAWN_SLOT)
+		if not id then return nil end
+		have = "item:" .. id
+	end
 	return DAWN_SLOT, false, have
 end
 
@@ -273,49 +388,46 @@ local function unequip(invSlot)
 	return wornLink(invSlot) == ""
 end
 
+-- The first swap remembers what slot 2 held. A later swap to a better
+-- trinket keeps that memory and only updates which trinket is ours.
 local function noteChange(slot, prev, dawnSig)
+	local want = type(dawnSig) == "string" and tonumber(dawnSig:match("^(%d+)"))
+	local nowID = wornID(slot)
 	local now = wornLink(slot)
-	if now == nil or sig(now) ~= dawnSig or sig(now) == sig(prev) then return false end
-	remember(slot, prev, dawnSig)
+	local matched = (nowID and want and nowID == want)
+		or (type(now) == "string" and sig(now) == dawnSig and sig(now) ~= sig(prev))
+	if not matched then return false end
+	local t = saved()
+	if t then t.dawn = dawnSig else remember(slot, prev, dawnSig) end
 	return true
 end
 
 local function equipDawn()
 	if combat() or cursorFull() or mountOwns() then return false end
-	if wearingDawn() then
-		pending = false
-		return true
-	end
-	local slot, wearing, prev = chooseSlot()
-	if wearing then
-		pending = false
-		return true
-	end
-	if not slot then return false end
 	local item = findDawn()
-	local fromOther
 	if not item then
-		local link = wornLink(13)
-		if type(link) == "string" and link ~= "" and isDawn(itemID(link), link) then
-			fromOther = link
-		end
+		-- Nothing better to put on. With no trinket at all, keep waiting in
+		-- case one turns up in the bags.
+		if wornRank() > 0 then pending = false end
+		return wornRank() > 0
 	end
-	if not item and not fromOther then return false end
+	local slot, _, prev = chooseSlot()
+	if not slot then return false end
 	local before = wornLink(slot)
 	if before == nil then return false end
 	prev = before
 	local placed
-	if item then
+	if not item.fromOther then
 		placed = equipBagItem(item.bag, item.bslot, slot)
 		if not placed and not combat() then placed = equipNamed(item.link, slot) end
 	elseif not combat() and not cursorFull() and PickupInventoryItem then
+		-- Swapping the two trinket slots puts slot 2's item into slot 1.
 		placed = pcall(PickupInventoryItem, 13) and cursorFull()
 		if placed and combat() then ClearCursor() placed = false end
 		if placed then
 			pcall(EquipCursorItem, slot)
 			if cursorFull() then ClearCursor() placed = false end
 		end
-		item = { link = fromOther }
 	end
 	if combat() then return false end
 	local dawnSig = sig(item.link)
@@ -384,7 +496,15 @@ function kick()
 		return
 	end
 	if not pending then return end
-	equipDawn()
+	-- Checked again here: bag and equipment events call this without looking
+	-- for an undead, and a leftover sighting must not put the trinket back on.
+	-- A fight that started on an undead still equips when the fight ends,
+	-- even if that mob is already dead.
+	if not undeadNear() and not foughtUndead then
+		pending = false
+		return
+	end
+	if equipDawn() then foughtUndead = false end
 end
 
 local ev = CreateFrame("Frame")
@@ -399,8 +519,8 @@ end
 pcall(ev.RegisterUnitEvent, ev, "UNIT_AURA", "player")
 ev:SetScript("OnEvent", function(_, event)
 	if event == "PLAYER_TARGET_CHANGED" or event == "UPDATE_MOUSEOVER_UNIT"
-		or event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_LOGIN"
-		or event == "PLAYER_ENTERING_WORLD" then
+		or event == "PLAYER_REGEN_DISABLED" or event == "PLAYER_REGEN_ENABLED"
+		or event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
 		seeMonster()
 	elseif event == "UNIT_AURA" or event == "PLAYER_MOUNT_DISPLAY_CHANGED" then
 		-- Auras fire constantly. Only a queued swap or a put-back needs a pass.

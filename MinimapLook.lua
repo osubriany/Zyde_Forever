@@ -191,20 +191,50 @@ local function revealAll()
 	end
 end
 
+local function mapButton()
+	return MinimapZoneTextButton or (MinimapCluster and MinimapCluster.ZoneTextButton)
+end
+
+-- hide: keep the game's map button shown, but invisible and deaf to the mouse.
+local function keepMapButton(hide)
+	local b = mapButton()
+	if not b or InCombatLockdown() then return end
+	if hide then
+		if not b.zydeMapClickHook then
+			b.zydeMapClickHook = true
+			pcall(hooksecurefunc, b, "Show", function(self)
+				if on() then
+					self:SetAlpha(0)
+					self:EnableMouse(false)
+				end
+			end)
+		end
+		b:Show()
+		b:SetAlpha(0)
+		b:EnableMouse(false)
+	else
+		b:SetAlpha(1)
+		b:EnableMouse(true)
+		b:Show()
+	end
+end
+
 local function blizzBits()
 	-- The round frame and the game's own zone line. Ours is the one under the map.
 	for _, f in ipairs({
 		MinimapBackdrop, MinimapBorder, MinimapBorderTop, MinimapCompassTexture,
-		MinimapZoneText, MinimapZoneTextButton, TimeManagerClockButton,
+		MinimapZoneText, TimeManagerClockButton,
 	}) do
 		conceal(f)
 	end
 	local cluster = MinimapCluster
 	if cluster then
 		conceal(cluster.BorderTop)
-		conceal(cluster.ZoneTextButton)
 		conceal(cluster.ZoneText)
 	end
+	-- The zone button opens the map. A fight can click it only while it stays
+	-- shown, so it stays up and invisible instead of hidden.
+	keepMapButton(true)
 	hideClock()
 	local box = MinimapCluster and MinimapCluster.MinimapContainer
 	if box and box.PlayerCoords then conceal(box.PlayerCoords) end
@@ -889,6 +919,7 @@ local function apply()
 		host:Hide()
 		panel:Hide()
 		revealAll()
+		keepMapButton(false)
 		restoreMask()
 		fitSquare(false)
 		restoreHeader()
